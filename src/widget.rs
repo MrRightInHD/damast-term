@@ -1,0 +1,791 @@
+//! Das Terminal-Widget: zeichnet das Zeichenraster und verarbeitet
+//! Tastatur, Maus, Auswahl, Zwischenablage und Größenänderungen.
+
+use std::cell::Cell as StdCell;
+
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::Side;
+use alacritty_terminal::selection::SelectionType;
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{TermMode, point_to_viewport};
+use alacritty_terminal::vte::ansi::CursorShape;
+use iced::advanced::clipboard::Kind as ClipboardKind;
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::mouse::{self, Cursor};
+use iced::advanced::renderer::{self, Quad};
+use iced::advanced::text::{self, Paragraph as _, Renderer as _};
+use iced::advanced::widget::{Tree, Widget, tree};
+use iced::advanced::{Clipboard, Renderer as _, Shell};
+use iced::alignment::Vertical;
+use iced::font::{Style as FontStyle, Weight};
+use iced::keyboard::{self, Key, Modifiers, key::Named};
+use iced::{Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size};
+
+use crate::Message;
+use crate::input;
+use crate::terminal::{GridSize, Terminal};
+use crate::theme::{Theme, dim, to_iced};
+
+/// Innenabstand zwischen Fensterrand und Text.
+const PADDING: f32 = 8.0;
+
+pub const FONT: Font = Font::with_name("JetBrains Mono");
+
+/// Schrittweite beim Zoomen per Tastatur oder Strg+Mausrad.
+#[derive(Debug, Clone, Copy)]
+pub enum Zoom {
+    In,
+    Out,
+    Reset,
+}
+
+pub struct TerminalView<'a> {
+    terminal: &'a Terminal,
+    theme: &'a Theme,
+    font_size: f32,
+}
+
+impl<'a> TerminalView<'a> {
+    pub fn new(terminal: &'a Terminal, theme: &'a Theme, font_size: f32) -> Self {
+        Self { terminal, theme, font_size }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Metrics {
+    font_size: f32,
+    cell_width: f32,
+    cell_height: f32,
+}
+
+#[derive(Default)]
+struct State {
+    metrics: StdCell<Option<Metrics>>,
+    focused: bool,
+    modifiers: Modifiers,
+    last_click: Option<mouse::Click>,
+    selecting: bool,
+    /// Maustaste, die gerade an ein Programm gemeldet wird (vim, btop ...)
+    reported_button: Option<u8>,
+    last_report_cell: Option<(usize, usize)>,
+    scroll_pixels: f32,
+}
+
+impl State {
+    fn new() -> Self {
+        Self { focused: true, ..Default::default() }
+    }
+}
+
+/// Misst die Zellgröße der Schrift (einmal pro Schriftgröße).
+fn metrics(state: &State, font_size: f32) -> Metrics {
+    if let Some(m) = state.metrics.get()
+        && m.font_size == font_size
+    {
+        return m;
+    }
+    let sample = "M".repeat(100);
+    let paragraph = <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
+        content: sample.as_str(),
+        bounds: Size::INFINITE,
+        size: Pixels(font_size),
+        line_height: text::LineHeight::Relative(1.0),
+        font: FONT,
+        align_x: text::Alignment::Left,
+        align_y: Vertical::Top,
+        shaping: text::Shaping::Basic,
+        wrapping: text::Wrapping::None,
+    });
+    let cell_width = (paragraph.min_bounds().width / 100.0).max(1.0);
+    let cell_height = (font_size * 1.36).round().max(1.0);
+    let m = Metrics { font_size, cell_width, cell_height };
+    state.metrics.set(Some(m));
+    m
+}
+
+/// Zeichen, die mit gleichem Stil zu einem Textstück zusammengefasst werden.
+/// Diese Zeichen hat die eingebaute Schrift garantiert in Zellbreite.
+fn is_run_char(c: char) -> bool {
+    matches!(c as u32, 0x20..=0x7e | 0xa0..=0x17f)
+}
+
+impl TerminalView<'_> {
+    fn grid_size(&self, bounds: Rectangle, m: Metrics) -> GridSize {
+        let columns = ((bounds.width - 2.0 * PADDING) / m.cell_width).floor().max(1.0) as usize;
+        let lines = ((bounds.height - 2.0 * PADDING) / m.cell_height).floor().max(1.0) as usize;
+        GridSize { columns, lines, cell_width: m.cell_width, cell_height: m.cell_height }
+    }
+
+    /// Pixelposition -> (Zeile, Spalte, Hälfte der Zelle) im sichtbaren Bereich.
+    fn cell_at(&self, bounds: Rectangle, m: Metrics, position: Point) -> (usize, usize, Side) {
+        let size = self.terminal.size();
+        let x = (position.x - bounds.x - PADDING).max(0.0);
+        let y = (position.y - bounds.y - PADDING).max(0.0);
+        let column = ((x / m.cell_width) as usize).min(size.columns.saturating_sub(1));
+        let line = ((y / m.cell_height) as usize).min(size.lines.saturating_sub(1));
+        let side = if x % m.cell_width < m.cell_width / 2.0 { Side::Left } else { Side::Right };
+        (line, column, side)
+    }
+
+    /// Meldet einen Mausklick/eine Bewegung an das Programm im Terminal.
+    fn report_mouse(&self, mode: TermMode, button: u8, mods: Modifiers, line: usize, column: usize, pressed: bool) {
+        let mut code = button;
+        if mods.shift() {
+            code += 4;
+        }
+        if mods.alt() {
+            code += 8;
+        }
+        if mods.control() {
+            code += 16;
+        }
+        if mode.contains(TermMode::SGR_MOUSE) {
+            let suffix = if pressed { 'M' } else { 'm' };
+            self.terminal.write(format!("\x1b[<{code};{};{}{suffix}", column + 1, line + 1).into_bytes());
+        } else {
+            // Klassisches X10-Format: Loslassen = Taste 3, Koordinaten max. 223
+            let code = if pressed { code } else { 3 + (code & !3) };
+            let x = (column + 1).min(223) as u8 + 32;
+            let y = (line + 1).min(223) as u8 + 32;
+            self.terminal.write(vec![0x1b, b'[', b'M', 32 + code, x, y]);
+        }
+    }
+
+    fn handle_key(
+        &self,
+        key: &Key,
+        text: Option<&str>,
+        mods: Modifiers,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) -> bool {
+        let mode = self.terminal.mode();
+        let lines = self.terminal.size().lines as i32;
+
+        // Tastenkürzel von Damast
+        if mods.control()
+            && mods.shift()
+            && let Key::Character(c) = key
+        {
+            match c.to_lowercase().as_str() {
+                "c" => {
+                    if let Some(text) = self.terminal.selection_text() {
+                        clipboard.write(ClipboardKind::Standard, text);
+                    }
+                    return true;
+                }
+                "v" => {
+                    if let Some(text) = clipboard.read(ClipboardKind::Standard) {
+                        self.terminal.paste(&text);
+                    }
+                    return true;
+                }
+                "+" | "=" => {
+                    shell.publish(Message::Zoom(Zoom::In));
+                    return true;
+                }
+                "-" | "_" => {
+                    shell.publish(Message::Zoom(Zoom::Out));
+                    return true;
+                }
+                "0" => {
+                    shell.publish(Message::Zoom(Zoom::Reset));
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if mods.shift() && !mods.control() && !mods.alt() {
+            let scroll = match key {
+                Key::Named(Named::Insert) => {
+                    if let Some(text) = clipboard.read(ClipboardKind::Standard) {
+                        self.terminal.paste(&text);
+                    }
+                    return true;
+                }
+                Key::Named(Named::PageUp) if !mode.contains(TermMode::ALT_SCREEN) => Some(Scroll::Delta(lines - 1)),
+                Key::Named(Named::PageDown) if !mode.contains(TermMode::ALT_SCREEN) => {
+                    Some(Scroll::Delta(-(lines - 1)))
+                }
+                Key::Named(Named::Home) if !mode.contains(TermMode::ALT_SCREEN) => Some(Scroll::Top),
+                Key::Named(Named::End) if !mode.contains(TermMode::ALT_SCREEN) => Some(Scroll::Bottom),
+                _ => None,
+            };
+            if let Some(scroll) = scroll {
+                self.terminal.scroll(scroll);
+                return true;
+            }
+        }
+
+        if let Some(bytes) = input::encode(key, text, mods, mode) {
+            self.terminal.input(bytes);
+            return true;
+        }
+        false
+    }
+
+    fn handle_scroll(
+        &self,
+        state: &mut State,
+        delta: mouse::ScrollDelta,
+        m: Metrics,
+        position: Option<(usize, usize)>,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        let lines = match delta {
+            mouse::ScrollDelta::Lines { y, .. } => {
+                state.scroll_pixels = 0.0;
+                (y * 3.0).round() as i32
+            }
+            mouse::ScrollDelta::Pixels { y, .. } => {
+                state.scroll_pixels += y;
+                let lines = (state.scroll_pixels / m.cell_height).trunc();
+                state.scroll_pixels -= lines * m.cell_height;
+                lines as i32
+            }
+        };
+        if lines == 0 {
+            return;
+        }
+
+        if state.modifiers.control() {
+            shell.publish(Message::Zoom(if lines > 0 { Zoom::In } else { Zoom::Out }));
+            return;
+        }
+
+        let mode = self.terminal.mode();
+        if mode.intersects(TermMode::MOUSE_MODE) && !state.modifiers.shift() {
+            let (line, column) = position.unwrap_or((0, 0));
+            let button = if lines > 0 { 64 } else { 65 };
+            for _ in 0..lines.unsigned_abs().min(10) {
+                self.report_mouse(mode, button, state.modifiers, line, column, true);
+            }
+        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) && !state.modifiers.shift() {
+            // Programme ohne Mausunterstützung (less, man ...) bekommen Pfeiltasten
+            let key = if lines > 0 { Named::ArrowUp } else { Named::ArrowDown };
+            let bytes = input::encode(&Key::Named(key), None, Modifiers::empty(), mode).unwrap_or_default();
+            let mut data = Vec::new();
+            for _ in 0..lines.unsigned_abs() {
+                data.extend_from_slice(&bytes);
+            }
+            self.terminal.write(data);
+        } else {
+            self.terminal.scroll(Scroll::Delta(lines));
+            shell.request_redraw();
+        }
+    }
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(State::new())
+    }
+
+    fn layout(&mut self, _tree: &mut Tree, _renderer: &iced::Renderer, limits: &layout::Limits) -> layout::Node {
+        layout::Node::new(limits.max())
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        _renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_mut::<State>();
+        let bounds = layout.bounds();
+        let m = metrics(state, self.font_size);
+
+        // Rastergröße an die Fenstergröße anpassen
+        self.terminal.resize(self.grid_size(bounds, m));
+
+        match event {
+            Event::Window(iced::window::Event::Focused) => {
+                state.focused = true;
+                if self.terminal.mode().contains(TermMode::FOCUS_IN_OUT) {
+                    self.terminal.write(b"\x1b[I".as_slice());
+                }
+                shell.request_redraw();
+            }
+            Event::Window(iced::window::Event::Unfocused) => {
+                state.focused = false;
+                if self.terminal.mode().contains(TermMode::FOCUS_IN_OUT) {
+                    self.terminal.write(b"\x1b[O".as_slice());
+                }
+                shell.request_redraw();
+            }
+            Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) => {
+                state.modifiers = *mods;
+            }
+            Event::Keyboard(keyboard::Event::KeyPressed { key, text, modifiers, .. }) => {
+                state.modifiers = *modifiers;
+                if self.handle_key(key, text.as_deref(), *modifiers, clipboard, shell) {
+                    shell.capture_event();
+                    shell.request_redraw();
+                }
+            }
+            Event::Mouse(mouse_event) => {
+                let mode = self.terminal.mode();
+                // Shift erzwingt normale Auswahl, auch wenn ein Programm die Maus nutzt
+                let reporting = mode.intersects(TermMode::MOUSE_MODE) && !state.modifiers.shift();
+                let over = cursor.position_over(bounds);
+                let cell = cursor.position().map(|p| self.cell_at(bounds, m, p));
+
+                match mouse_event {
+                    mouse::Event::ButtonPressed(button) if over.is_some() => {
+                        let Some((line, column, side)) = cell else { return };
+                        let code = match button {
+                            mouse::Button::Left => 0,
+                            mouse::Button::Middle => 1,
+                            mouse::Button::Right => 2,
+                            _ => return,
+                        };
+                        if reporting {
+                            self.report_mouse(mode, code, state.modifiers, line, column, true);
+                            state.reported_button = Some(code);
+                            state.last_report_cell = Some((line, column));
+                        } else if *button == mouse::Button::Left {
+                            let click = mouse::Click::new(over.unwrap(), mouse::Button::Left, state.last_click);
+                            state.last_click = Some(click);
+                            let ty = match click.kind() {
+                                mouse::click::Kind::Single => SelectionType::Simple,
+                                mouse::click::Kind::Double => SelectionType::Semantic,
+                                mouse::click::Kind::Triple => SelectionType::Lines,
+                            };
+                            let point = self.terminal.viewport_point(line, column);
+                            self.terminal.start_selection(ty, point, side);
+                            state.selecting = true;
+                        } else if *button == mouse::Button::Middle
+                            && let Some(text) = clipboard.read(ClipboardKind::Primary)
+                        {
+                            self.terminal.paste(&text);
+                        }
+                        shell.capture_event();
+                        shell.request_redraw();
+                    }
+                    mouse::Event::CursorMoved { .. } => {
+                        let Some((line, column, side)) = cell else { return };
+                        if state.selecting {
+                            let point = self.terminal.viewport_point(line, column);
+                            self.terminal.update_selection(point, side);
+                            shell.request_redraw();
+                        } else if reporting && state.last_report_cell != Some((line, column)) {
+                            let motion = match state.reported_button {
+                                Some(b) if mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION) => {
+                                    Some(32 + b)
+                                }
+                                None if mode.contains(TermMode::MOUSE_MOTION) && over.is_some() => Some(35),
+                                _ => None,
+                            };
+                            if let Some(code) = motion {
+                                self.report_mouse(mode, code, state.modifiers, line, column, true);
+                                state.last_report_cell = Some((line, column));
+                            }
+                        }
+                    }
+                    mouse::Event::ButtonReleased(_) => {
+                        if state.selecting {
+                            state.selecting = false;
+                            match self.terminal.selection_text() {
+                                // Markierter Text landet sofort in der Linux-Auswahl (Mittelklick)
+                                Some(text) => clipboard.write(ClipboardKind::Primary, text),
+                                None => self.terminal.clear_selection(),
+                            }
+                            shell.request_redraw();
+                        } else if let Some(code) = state.reported_button.take()
+                            && let Some((line, column, _)) = cell
+                        {
+                            self.report_mouse(mode, code, state.modifiers, line, column, false);
+                        }
+                    }
+                    mouse::Event::WheelScrolled { delta } if over.is_some() => {
+                        let position = cell.map(|(l, c, _)| (l, c));
+                        self.handle_scroll(state, *delta, m, position, shell);
+                        shell.capture_event();
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if cursor.is_over(layout.bounds()) && !self.terminal.mode().intersects(TermMode::MOUSE_MODE) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: Cursor,
+        _viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<State>();
+        let bounds = layout.bounds();
+        let m = metrics(state, self.font_size);
+        let theme = self.theme;
+        let (cw, ch) = (m.cell_width, m.cell_height);
+        let origin = Point::new(bounds.x + PADDING, bounds.y + PADDING);
+
+        let background = to_iced(theme.background);
+        fill(renderer, bounds, background);
+
+        let term = self.terminal.lock();
+        let screen_lines = term.screen_lines();
+        let history = term.grid().history_size();
+        let content = term.renderable_content();
+        let colors = content.colors;
+        let offset = content.display_offset;
+        let selection = content.selection;
+        let cursor = content.cursor;
+        let cursor_visible = content.mode.contains(TermMode::SHOW_CURSOR) && cursor.shape != CursorShape::Hidden;
+        let block_cursor = cursor_visible && state.focused && cursor.shape == CursorShape::Block;
+
+        let mut bg_run: Option<(usize, usize, usize, Color)> = None; // Zeile, Startspalte, Endspalte, Farbe
+        let mut text_run = TextRun::default();
+        let mut glyphs: Vec<Glyph> = Vec::new();
+        let mut decorations: Vec<(Rectangle, Color)> = Vec::new();
+
+        let flush_bg = |renderer: &mut iced::Renderer, run: &mut Option<(usize, usize, usize, Color)>| {
+            if let Some((line, start, end, color)) = run.take() {
+                let rect = Rectangle::new(
+                    Point::new(origin.x + start as f32 * cw, origin.y + line as f32 * ch),
+                    Size::new((end - start) as f32 * cw, ch),
+                );
+                fill(renderer, rect, color);
+            }
+        };
+
+        for indexed in content.display_iter {
+            let Some(vp) = point_to_viewport(offset, indexed.point) else { continue };
+            let (line, column) = (vp.line, vp.column.0);
+            let cell = indexed.cell;
+            let flags = cell.flags;
+            if flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
+            let x = origin.x + column as f32 * cw;
+            let y = origin.y + line as f32 * ch;
+
+            let mut fg = theme.resolve(cell.fg, colors);
+            let mut bg = theme.resolve(cell.bg, colors);
+            if flags.intersects(Flags::DIM) {
+                fg = dim(fg, bg);
+            }
+            if flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if selection.is_some_and(|s| s.contains(indexed.point)) {
+                bg = theme.selection;
+            }
+            if block_cursor && indexed.point == cursor.point {
+                bg = theme.cursor;
+                fg = theme.background;
+            }
+            if flags.contains(Flags::HIDDEN) {
+                fg = bg;
+            }
+            let (fg, bg) = (to_iced(fg), to_iced(bg));
+
+            // Hintergrund: gleiche Farben nebeneinander als ein Rechteck
+            if bg != background {
+                match &mut bg_run {
+                    Some((l, _, end, color)) if *l == line && *end == column && *color == bg => *end += width,
+                    _ => {
+                        flush_bg(renderer, &mut bg_run);
+                        bg_run = Some((line, column, column + width, bg));
+                    }
+                }
+            } else {
+                flush_bg(renderer, &mut bg_run);
+            }
+
+            // Unterstreichen / Durchstreichen
+            let thickness = (ch / 16.0).round().max(1.0);
+            if flags.intersects(Flags::ALL_UNDERLINES) {
+                let rect =
+                    Rectangle::new(Point::new(x, y + ch - thickness * 2.0), Size::new(cw * width as f32, thickness));
+                decorations.push((rect, fg));
+                if flags.contains(Flags::DOUBLE_UNDERLINE) {
+                    decorations.push((Rectangle { y: rect.y - thickness * 2.0, ..rect }, fg));
+                }
+            }
+            if flags.contains(Flags::STRIKEOUT) {
+                let rect = Rectangle::new(Point::new(x, y + ch * 0.5), Size::new(cw * width as f32, thickness));
+                decorations.push((rect, fg));
+            }
+
+            // Zeichen
+            let c = cell.c;
+            let bold = flags.intersects(Flags::BOLD);
+            let italic = flags.contains(Flags::ITALIC);
+            let font = Font {
+                weight: if bold { Weight::Bold } else { Weight::Normal },
+                style: if italic { FontStyle::Italic } else { FontStyle::Normal },
+                ..FONT
+            };
+
+            if c == ' ' || c == '\t' || flags.contains(Flags::HIDDEN) {
+                // Leerzeichen dürfen ein laufendes Textstück fortsetzen
+                if text_run.continues(line, column, fg, font) {
+                    text_run.text.push(' ');
+                    text_run.end += 1;
+                } else {
+                    text_run.flush(&mut glyphs);
+                }
+                continue;
+            }
+
+            if let Some(rects) = block_element(c, Rectangle::new(Point::new(x, y), Size::new(cw, ch))) {
+                text_run.flush(&mut glyphs);
+                for (rect, alpha) in rects {
+                    decorations.push((rect, Color { a: fg.a * alpha, ..fg }));
+                }
+                continue;
+            }
+
+            let zerowidth = cell.zerowidth();
+            if width == 1 && zerowidth.is_none() && is_run_char(c) {
+                if text_run.continues(line, column, fg, font) {
+                    text_run.text.push(c);
+                    text_run.end += 1;
+                } else {
+                    text_run.flush(&mut glyphs);
+                    text_run = TextRun { line, end: column + 1, x, y, fg, font, text: c.to_string(), active: true };
+                }
+            } else {
+                text_run.flush(&mut glyphs);
+                let mut text = c.to_string();
+                if let Some(extra) = zerowidth {
+                    text.extend(extra);
+                }
+                glyphs.push(Glyph { text, x: x + cw * width as f32 / 2.0, y, fg, font, centered: true });
+            }
+        }
+        flush_bg(renderer, &mut bg_run);
+        text_run.flush(&mut glyphs);
+
+        // Cursor (Balken, Unterstrich oder Rahmen, wenn das Fenster nicht aktiv ist)
+        if cursor_visible
+            && let Some(vp) = point_to_viewport(offset, cursor.point)
+            && vp.line < screen_lines
+        {
+            let x = origin.x + vp.column.0 as f32 * cw;
+            let y = origin.y + vp.line as f32 * ch;
+            let color = to_iced(theme.cursor);
+            let t = (ch / 9.0).round().max(2.0);
+            if !state.focused {
+                let r = Rectangle::new(Point::new(x, y), Size::new(cw, ch));
+                renderer.fill_quad(
+                    Quad { bounds: r, border: Border { color, width: 1.0, radius: 0.0.into() }, ..Default::default() },
+                    Color::TRANSPARENT,
+                );
+            } else {
+                match cursor.shape {
+                    CursorShape::Beam => fill(renderer, Rectangle::new(Point::new(x, y), Size::new(t, ch)), color),
+                    CursorShape::Underline => {
+                        fill(renderer, Rectangle::new(Point::new(x, y + ch - t), Size::new(cw, t)), color)
+                    }
+                    CursorShape::HollowBlock => renderer.fill_quad(
+                        Quad {
+                            bounds: Rectangle::new(Point::new(x, y), Size::new(cw, ch)),
+                            border: Border { color, width: 1.0, radius: 0.0.into() },
+                            ..Default::default()
+                        },
+                        Color::TRANSPARENT,
+                    ),
+                    _ => {}
+                }
+            }
+        }
+
+        for (rect, color) in decorations {
+            fill(renderer, rect, color);
+        }
+
+        // Text zeichnen
+        let clip = bounds;
+        for glyph in glyphs {
+            let (position, align_x) = if glyph.centered {
+                (Point::new(glyph.x, glyph.y), text::Alignment::Center)
+            } else {
+                (Point::new(glyph.x, glyph.y), text::Alignment::Left)
+            };
+            renderer.fill_text(
+                text::Text {
+                    content: glyph.text,
+                    bounds: Size::new(f32::INFINITY, ch),
+                    size: Pixels(m.font_size),
+                    line_height: text::LineHeight::Absolute(Pixels(ch)),
+                    font: glyph.font,
+                    align_x,
+                    align_y: Vertical::Top,
+                    shaping: text::Shaping::Advanced,
+                    wrapping: text::Wrapping::None,
+                },
+                position,
+                glyph.fg,
+                clip,
+            );
+        }
+
+        // Dezente Scroll-Anzeige, solange im Verlauf zurückgeblättert ist
+        if offset > 0 && history > 0 {
+            let total = (history + screen_lines) as f32;
+            let area = bounds.height - 4.0;
+            let height = (area * screen_lines as f32 / total).max(24.0);
+            let top = bounds.y + 2.0 + (area - height) * (history - offset) as f32 / history as f32;
+            let color = Color { a: 0.8, ..to_iced(theme.scrollbar) };
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(Point::new(bounds.x + bounds.width - 6.0, top), Size::new(4.0, height)),
+                    border: Border { radius: 2.0.into(), ..Default::default() },
+                    ..Default::default()
+                },
+                color,
+            );
+        }
+    }
+}
+
+impl<'a> From<TerminalView<'a>> for Element<'a, Message> {
+    fn from(view: TerminalView<'a>) -> Self {
+        Element::new(view)
+    }
+}
+
+fn fill(renderer: &mut iced::Renderer, bounds: Rectangle, color: Color) {
+    renderer.fill_quad(Quad { bounds, ..Default::default() }, color);
+}
+
+struct Glyph {
+    text: String,
+    x: f32,
+    y: f32,
+    fg: Color,
+    font: Font,
+    centered: bool,
+}
+
+/// Mehrere Zeichen mit gleichem Stil, die als ein Text gezeichnet werden.
+#[derive(Default)]
+struct TextRun {
+    active: bool,
+    line: usize,
+    end: usize,
+    x: f32,
+    y: f32,
+    fg: Color,
+    font: Font,
+    text: String,
+}
+
+impl TextRun {
+    fn continues(&self, line: usize, column: usize, fg: Color, font: Font) -> bool {
+        self.active && self.line == line && self.end == column && self.fg == fg && self.font == font
+    }
+
+    fn flush(&mut self, glyphs: &mut Vec<Glyph>) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let text = std::mem::take(&mut self.text);
+        let trimmed = text.trim_end();
+        if trimmed.is_empty() {
+            return;
+        }
+        glyphs.push(Glyph {
+            text: trimmed.to_string(),
+            x: self.x,
+            y: self.y,
+            fg: self.fg,
+            font: self.font,
+            centered: false,
+        });
+    }
+}
+
+/// Blockzeichen (U+2580-259F) werden als Rechtecke gezeichnet statt über die
+/// Schrift, damit sie lückenlos aneinanderschließen (Balken, Visualizer ...).
+fn block_element(c: char, cell: Rectangle) -> Option<Vec<(Rectangle, f32)>> {
+    let (x, y, w, h) = (cell.x, cell.y, cell.width, cell.height);
+    let rect = |fx: f32, fy: f32, fw: f32, fh: f32| {
+        Rectangle::new(Point::new(x + w * fx, y + h * fy), Size::new(w * fw, h * fh))
+    };
+    let code = c as u32;
+    let full = |alpha: f32| vec![(rect(0.0, 0.0, 1.0, 1.0), alpha)];
+    let quads = |ul: bool, ur: bool, ll: bool, lr: bool| {
+        let mut v = Vec::new();
+        if ul {
+            v.push((rect(0.0, 0.0, 0.5, 0.5), 1.0));
+        }
+        if ur {
+            v.push((rect(0.5, 0.0, 0.5, 0.5), 1.0));
+        }
+        if ll {
+            v.push((rect(0.0, 0.5, 0.5, 0.5), 1.0));
+        }
+        if lr {
+            v.push((rect(0.5, 0.5, 0.5, 0.5), 1.0));
+        }
+        v
+    };
+    Some(match code {
+        0x2580 => vec![(rect(0.0, 0.0, 1.0, 0.5), 1.0)],
+        0x2581..=0x2587 => {
+            let f = (code - 0x2580) as f32 / 8.0;
+            vec![(rect(0.0, 1.0 - f, 1.0, f), 1.0)]
+        }
+        0x2588 => full(1.0),
+        0x2589..=0x258f => {
+            let f = (0x2590 - code) as f32 / 8.0;
+            vec![(rect(0.0, 0.0, f, 1.0), 1.0)]
+        }
+        0x2590 => vec![(rect(0.5, 0.0, 0.5, 1.0), 1.0)],
+        0x2591 => full(0.25),
+        0x2592 => full(0.5),
+        0x2593 => full(0.75),
+        0x2594 => vec![(rect(0.0, 0.0, 1.0, 0.125), 1.0)],
+        0x2595 => vec![(rect(0.875, 0.0, 0.125, 1.0), 1.0)],
+        0x2596 => quads(false, false, true, false),
+        0x2597 => quads(false, false, false, true),
+        0x2598 => quads(true, false, false, false),
+        0x2599 => quads(true, false, true, true),
+        0x259a => quads(true, false, false, true),
+        0x259b => quads(true, true, true, false),
+        0x259c => quads(true, true, false, true),
+        0x259d => quads(false, true, false, false),
+        0x259e => quads(false, true, true, false),
+        0x259f => quads(false, true, true, true),
+        _ => return None,
+    })
+}

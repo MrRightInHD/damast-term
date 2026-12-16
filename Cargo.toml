@@ -1,0 +1,25 @@
+[package]
+name = "damast-term"
+version = "0.1.0"
+edition = "2024"
+description = "A terminal that combines the best of many terminals in one"
+repository = "https://github.com/MrRightInHD/damast-term"
+publish = false
+
+[[bin]]
+name = "damast"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "0.14", features = ["advanced", "tokio"] }
+alacritty_terminal = "0.26"
+futures = "0.3"
+
+# Abhängigkeiten auch im Testmodus optimiert bauen, damit "cargo run" flüssig läuft
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
