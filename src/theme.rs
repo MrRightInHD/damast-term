@@ -14,6 +14,15 @@ pub struct Theme {
     pub cursor: Rgb,
     pub selection: Rgb,
     pub scrollbar: Rgb,
+    /// Akzentfarbe der Oberfläche (aktiver Bereich, aktiver Tab)
+    pub accent: Rgb,
+    /// Farbe für den Sync-Modus
+    pub sync: Rgb,
+    /// Hintergrund der Tab-Leiste und Trennlinien
+    pub chrome: Rgb,
+    pub separator: Rgb,
+    /// Gedämpfte Schrift für inaktive Tabs
+    pub muted: Rgb,
     /// Die 16 Grundfarben (0-7 normal, 8-15 hell).
     pub ansi: [Rgb; 16],
 }
@@ -30,6 +39,11 @@ impl Default for Theme {
             cursor: rgb(0x8fb4d8),
             selection: rgb(0x2b3d52),
             scrollbar: rgb(0x5a6b7d),
+            accent: rgb(0x8fb4d8),
+            sync: rgb(0xf0a04b),
+            chrome: rgb(0x0a0d10),
+            separator: rgb(0x252e38),
+            muted: rgb(0x7d8896),
             ansi: [
                 rgb(0x1b1f25), // schwarz
                 rgb(0xe06c75), // rot

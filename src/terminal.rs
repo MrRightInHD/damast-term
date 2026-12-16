@@ -79,12 +79,13 @@ pub struct Terminal {
     notifier: Notifier,
     size: Cell<GridSize>,
     wakeup_pending: Arc<AtomicBool>,
+    child_pid: u32,
 }
 
 impl Terminal {
     // `..Default::default()` wird unter Windows gebraucht (zusätzliches Feld)
     #[allow(clippy::needless_update)]
-    pub fn new(id: u64, sender: UnboundedSender<PtyEvent>) -> std::io::Result<Self> {
+    pub fn new(id: u64, sender: UnboundedSender<PtyEvent>, cwd: Option<std::path::PathBuf>) -> std::io::Result<Self> {
         let size = GridSize { columns: 80, lines: 24, cell_width: 9.0, cell_height: 18.0 };
 
         let mut env = std::collections::HashMap::new();
@@ -93,7 +94,7 @@ impl Terminal {
 
         let options = tty::Options {
             shell: None, // Standard-Shell des Benutzers ($SHELL bzw. /etc/passwd)
-            working_directory: std::env::var_os("HOME").map(Into::into),
+            working_directory: cwd.or_else(|| std::env::var_os("HOME").map(Into::into)),
             drain_on_exit: false,
             env,
             ..Default::default()
@@ -104,13 +105,14 @@ impl Terminal {
 
         let config = term::Config { scrolling_history: 10_000, ..Default::default() };
         let pty = tty::new(&options, size.into(), id)?;
+        let child_pid = pty.child().id();
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
 
         let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
 
-        Ok(Self { id, term, notifier, size: Cell::new(size), wakeup_pending })
+        Ok(Self { id, term, notifier, size: Cell::new(size), wakeup_pending, child_pid })
     }
 
     /// Zugriff auf den Bildschirmspeicher (gesperrt, solange die Sperre gehalten wird).
@@ -121,6 +123,11 @@ impl Terminal {
     /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.
     pub fn wakeup_handled(&self) {
         self.wakeup_pending.store(false, Ordering::Release);
+    }
+
+    /// Aktueller Ordner der Shell (für neue Tabs und Bereiche).
+    pub fn current_dir(&self) -> Option<std::path::PathBuf> {
+        std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
     }
 
     pub fn size(&self) -> GridSize {

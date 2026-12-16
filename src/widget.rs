@@ -23,31 +23,38 @@ use iced::{Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle
 
 use crate::Message;
 use crate::input;
+use crate::shortcuts::{self, Action};
 use crate::terminal::{GridSize, Terminal};
 use crate::theme::{Theme, dim, to_iced};
 
-/// Innenabstand zwischen Fensterrand und Text.
+/// Innenabstand zwischen Rand und Text.
 const PADDING: f32 = 8.0;
 
 pub const FONT: Font = Font::with_name("JetBrains Mono");
 
-/// Schrittweite beim Zoomen per Tastatur oder Strg+Mausrad.
-#[derive(Debug, Clone, Copy)]
-pub enum Zoom {
-    In,
-    Out,
-    Reset,
+/// Hervorhebung eines Bereichs, damit immer klar ist, wohin getippt wird.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Highlight {
+    /// Nur ein Bereich im Tab, kein Rahmen nötig
+    None,
+    /// Mehrere Bereiche: aktiver Bereich bekommt einen Akzent-Rahmen
+    Focus,
+    /// Sync aktiv: alle Bereiche bekommen einen Sync-Rahmen
+    Sync,
 }
 
 pub struct TerminalView<'a> {
     terminal: &'a Terminal,
     theme: &'a Theme,
     font_size: f32,
+    /// Dieser Bereich bekommt die Tastatureingaben
+    active: bool,
+    highlight: Highlight,
 }
 
 impl<'a> TerminalView<'a> {
-    pub fn new(terminal: &'a Terminal, theme: &'a Theme, font_size: f32) -> Self {
-        Self { terminal, theme, font_size }
+    pub fn new(terminal: &'a Terminal, theme: &'a Theme, font_size: f32, active: bool, highlight: Highlight) -> Self {
+        Self { terminal, theme, font_size, active, highlight }
     }
 }
 
@@ -61,7 +68,8 @@ struct Metrics {
 #[derive(Default)]
 struct State {
     metrics: StdCell<Option<Metrics>>,
-    focused: bool,
+    /// Hat das Fenster den Fokus?
+    window_focused: bool,
     modifiers: Modifiers,
     last_click: Option<mouse::Click>,
     selecting: bool,
@@ -73,7 +81,7 @@ struct State {
 
 impl State {
     fn new() -> Self {
-        Self { focused: true, ..Default::default() }
+        Self { window_focused: true, ..Default::default() }
     }
 }
 
@@ -110,6 +118,10 @@ fn is_run_char(c: char) -> bool {
 }
 
 impl TerminalView<'_> {
+    fn id(&self) -> u64 {
+        self.terminal.id
+    }
+
     fn grid_size(&self, bounds: Rectangle, m: Metrics) -> GridSize {
         let columns = ((bounds.width - 2.0 * PADDING) / m.cell_width).floor().max(1.0) as usize;
         let lines = ((bounds.height - 2.0 * PADDING) / m.cell_height).floor().max(1.0) as usize;
@@ -163,52 +175,30 @@ impl TerminalView<'_> {
         let lines = self.terminal.size().lines as i32;
 
         // Tastenkürzel von Damast
-        if mods.control()
-            && mods.shift()
-            && let Key::Character(c) = key
-        {
-            match c.to_lowercase().as_str() {
-                "c" => {
+        if let Some(action) = shortcuts::lookup(key, mods) {
+            match action {
+                Action::Copy => {
                     if let Some(text) = self.terminal.selection_text() {
                         clipboard.write(ClipboardKind::Standard, text);
                     }
-                    return true;
                 }
-                "v" => {
+                Action::Paste => {
                     if let Some(text) = clipboard.read(ClipboardKind::Standard) {
-                        self.terminal.paste(&text);
+                        shell.publish(Message::Paste(self.id(), text));
                     }
-                    return true;
                 }
-                "+" | "=" => {
-                    shell.publish(Message::Zoom(Zoom::In));
-                    return true;
-                }
-                "-" | "_" => {
-                    shell.publish(Message::Zoom(Zoom::Out));
-                    return true;
-                }
-                "0" => {
-                    shell.publish(Message::Zoom(Zoom::Reset));
-                    return true;
-                }
-                _ => {}
+                other => shell.publish(Message::Action(other)),
             }
+            return true;
         }
-        if mods.shift() && !mods.control() && !mods.alt() {
+
+        // Im Verlauf blättern (nicht in Vollbild-Programmen wie vim)
+        if mods.shift() && !mods.control() && !mods.alt() && !mode.contains(TermMode::ALT_SCREEN) {
             let scroll = match key {
-                Key::Named(Named::Insert) => {
-                    if let Some(text) = clipboard.read(ClipboardKind::Standard) {
-                        self.terminal.paste(&text);
-                    }
-                    return true;
-                }
-                Key::Named(Named::PageUp) if !mode.contains(TermMode::ALT_SCREEN) => Some(Scroll::Delta(lines - 1)),
-                Key::Named(Named::PageDown) if !mode.contains(TermMode::ALT_SCREEN) => {
-                    Some(Scroll::Delta(-(lines - 1)))
-                }
-                Key::Named(Named::Home) if !mode.contains(TermMode::ALT_SCREEN) => Some(Scroll::Top),
-                Key::Named(Named::End) if !mode.contains(TermMode::ALT_SCREEN) => Some(Scroll::Bottom),
+                Key::Named(Named::PageUp) => Some(Scroll::Delta(lines - 1)),
+                Key::Named(Named::PageDown) => Some(Scroll::Delta(-(lines - 1))),
+                Key::Named(Named::Home) => Some(Scroll::Top),
+                Key::Named(Named::End) => Some(Scroll::Bottom),
                 _ => None,
             };
             if let Some(scroll) = scroll {
@@ -218,7 +208,7 @@ impl TerminalView<'_> {
         }
 
         if let Some(bytes) = input::encode(key, text, mods, mode) {
-            self.terminal.input(bytes);
+            shell.publish(Message::Input(self.id(), bytes));
             return true;
         }
         false
@@ -249,7 +239,7 @@ impl TerminalView<'_> {
         }
 
         if state.modifiers.control() {
-            shell.publish(Message::Zoom(if lines > 0 { Zoom::In } else { Zoom::Out }));
+            shell.publish(Message::Action(if lines > 0 { Action::ZoomIn } else { Action::ZoomOut }));
             return;
         }
 
@@ -308,20 +298,20 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let bounds = layout.bounds();
         let m = metrics(state, self.font_size);
 
-        // Rastergröße an die Fenstergröße anpassen
+        // Rastergröße an die Bereichsgröße anpassen
         self.terminal.resize(self.grid_size(bounds, m));
 
         match event {
             Event::Window(iced::window::Event::Focused) => {
-                state.focused = true;
-                if self.terminal.mode().contains(TermMode::FOCUS_IN_OUT) {
+                state.window_focused = true;
+                if self.active && self.terminal.mode().contains(TermMode::FOCUS_IN_OUT) {
                     self.terminal.write(b"\x1b[I".as_slice());
                 }
                 shell.request_redraw();
             }
             Event::Window(iced::window::Event::Unfocused) => {
-                state.focused = false;
-                if self.terminal.mode().contains(TermMode::FOCUS_IN_OUT) {
+                state.window_focused = false;
+                if self.active && self.terminal.mode().contains(TermMode::FOCUS_IN_OUT) {
                     self.terminal.write(b"\x1b[O".as_slice());
                 }
                 shell.request_redraw();
@@ -331,7 +321,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             }
             Event::Keyboard(keyboard::Event::KeyPressed { key, text, modifiers, .. }) => {
                 state.modifiers = *modifiers;
-                if self.handle_key(key, text.as_deref(), *modifiers, clipboard, shell) {
+                if self.active && self.handle_key(key, text.as_deref(), *modifiers, clipboard, shell) {
                     shell.capture_event();
                     shell.request_redraw();
                 }
@@ -345,6 +335,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
 
                 match mouse_event {
                     mouse::Event::ButtonPressed(button) if over.is_some() => {
+                        if !self.active {
+                            shell.publish(Message::FocusTerminal(self.id()));
+                        }
                         let Some((line, column, side)) = cell else { return };
                         let code = match button {
                             mouse::Button::Left => 0,
@@ -370,7 +363,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                         } else if *button == mouse::Button::Middle
                             && let Some(text) = clipboard.read(ClipboardKind::Primary)
                         {
-                            self.terminal.paste(&text);
+                            shell.publish(Message::Paste(self.id(), text));
                         }
                         shell.capture_event();
                         shell.request_redraw();
@@ -453,6 +446,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let theme = self.theme;
         let (cw, ch) = (m.cell_width, m.cell_height);
         let origin = Point::new(bounds.x + PADDING, bounds.y + PADDING);
+        let has_focus = self.active && state.window_focused;
 
         let background = to_iced(theme.background);
         fill(renderer, bounds, background);
@@ -466,7 +460,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let selection = content.selection;
         let cursor = content.cursor;
         let cursor_visible = content.mode.contains(TermMode::SHOW_CURSOR) && cursor.shape != CursorShape::Hidden;
-        let block_cursor = cursor_visible && state.focused && cursor.shape == CursorShape::Block;
+        let block_cursor = cursor_visible && has_focus && cursor.shape == CursorShape::Block;
 
         let mut bg_run: Option<(usize, usize, usize, Color)> = None; // Zeile, Startspalte, Endspalte, Farbe
         let mut text_run = TextRun::default();
@@ -593,7 +587,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         flush_bg(renderer, &mut bg_run);
         text_run.flush(&mut glyphs);
 
-        // Cursor (Balken, Unterstrich oder Rahmen, wenn das Fenster nicht aktiv ist)
+        // Cursor: Balken/Unterstrich wie vom Programm gewünscht,
+        // nur ein Rahmen, wenn der Bereich oder das Fenster nicht aktiv ist
         if cursor_visible
             && let Some(vp) = point_to_viewport(offset, cursor.point)
             && vp.line < screen_lines
@@ -602,26 +597,25 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             let y = origin.y + vp.line as f32 * ch;
             let color = to_iced(theme.cursor);
             let t = (ch / 9.0).round().max(2.0);
-            if !state.focused {
-                let r = Rectangle::new(Point::new(x, y), Size::new(cw, ch));
+            let outline = |renderer: &mut iced::Renderer| {
                 renderer.fill_quad(
-                    Quad { bounds: r, border: Border { color, width: 1.0, radius: 0.0.into() }, ..Default::default() },
+                    Quad {
+                        bounds: Rectangle::new(Point::new(x, y), Size::new(cw, ch)),
+                        border: Border { color, width: 1.0, radius: 0.0.into() },
+                        ..Default::default()
+                    },
                     Color::TRANSPARENT,
                 );
+            };
+            if !has_focus {
+                outline(renderer);
             } else {
                 match cursor.shape {
                     CursorShape::Beam => fill(renderer, Rectangle::new(Point::new(x, y), Size::new(t, ch)), color),
                     CursorShape::Underline => {
                         fill(renderer, Rectangle::new(Point::new(x, y + ch - t), Size::new(cw, t)), color)
                     }
-                    CursorShape::HollowBlock => renderer.fill_quad(
-                        Quad {
-                            bounds: Rectangle::new(Point::new(x, y), Size::new(cw, ch)),
-                            border: Border { color, width: 1.0, radius: 0.0.into() },
-                            ..Default::default()
-                        },
-                        Color::TRANSPARENT,
-                    ),
+                    CursorShape::HollowBlock => outline(renderer),
                     _ => {}
                 }
             }
@@ -632,13 +626,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         }
 
         // Text zeichnen
-        let clip = bounds;
         for glyph in glyphs {
-            let (position, align_x) = if glyph.centered {
-                (Point::new(glyph.x, glyph.y), text::Alignment::Center)
-            } else {
-                (Point::new(glyph.x, glyph.y), text::Alignment::Left)
-            };
+            let align_x = if glyph.centered { text::Alignment::Center } else { text::Alignment::Left };
             renderer.fill_text(
                 text::Text {
                     content: glyph.text,
@@ -651,28 +640,50 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                     shaping: text::Shaping::Advanced,
                     wrapping: text::Wrapping::None,
                 },
-                position,
+                Point::new(glyph.x, glyph.y),
                 glyph.fg,
-                clip,
+                bounds,
             );
         }
+        drop(term);
 
-        // Dezente Scroll-Anzeige, solange im Verlauf zurückgeblättert ist
-        if offset > 0 && history > 0 {
-            let total = (history + screen_lines) as f32;
-            let area = bounds.height - 4.0;
-            let height = (area * screen_lines as f32 / total).max(24.0);
-            let top = bounds.y + 2.0 + (area - height) * (history - offset) as f32 / history as f32;
-            let color = Color { a: 0.8, ..to_iced(theme.scrollbar) };
-            renderer.fill_quad(
-                Quad {
-                    bounds: Rectangle::new(Point::new(bounds.x + bounds.width - 6.0, top), Size::new(4.0, height)),
-                    border: Border { radius: 2.0.into(), ..Default::default() },
-                    ..Default::default()
-                },
-                color,
-            );
-        }
+        // Über dem Text: Scroll-Anzeige, Abdunkeln inaktiver Bereiche, Rahmen
+        renderer.with_layer(bounds, |renderer| {
+            if offset > 0 && history > 0 {
+                let total = (history + screen_lines) as f32;
+                let area = bounds.height - 8.0;
+                let height = (area * screen_lines as f32 / total).max(24.0);
+                let top = bounds.y + 4.0 + (area - height) * (history - offset) as f32 / history as f32;
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(Point::new(bounds.x + bounds.width - 7.0, top), Size::new(4.0, height)),
+                        border: Border { radius: 2.0.into(), ..Default::default() },
+                        ..Default::default()
+                    },
+                    Color { a: 0.8, ..to_iced(theme.scrollbar) },
+                );
+            }
+
+            if self.highlight != Highlight::None && !self.active {
+                fill(renderer, bounds, Color { a: 0.38, ..to_iced(theme.chrome) });
+            }
+
+            let frame = match self.highlight {
+                Highlight::None => None,
+                Highlight::Focus if self.active => Some(to_iced(theme.accent)),
+                Highlight::Focus => None,
+                Highlight::Sync => {
+                    let color = to_iced(theme.sync);
+                    Some(if self.active { color } else { Color { a: 0.55, ..color } })
+                }
+            };
+            if let Some(color) = frame {
+                renderer.fill_quad(
+                    Quad { bounds, border: Border { color, width: 2.0, radius: 0.0.into() }, ..Default::default() },
+                    Color::TRANSPARENT,
+                );
+            }
+        });
     }
 }
 

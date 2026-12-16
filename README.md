@@ -9,10 +9,15 @@ together in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.1). Linux first, other platforms later.
+> Status: early development (v0.2). Linux first, other platforms later.
 
-## Features (v0.1)
+## Features
 
+- Tabs: rename by double click, reorder by dragging, close with middle click
+- Splits side by side and stacked, nested, resizable by dragging the divider
+- The active pane is always obvious: accent frame, other panes dimmed
+- Sync input: type into all panes of a tab at once
+- New tabs and panes open in the current directory
 - Runs your default shell in a GPU-rendered window (Wayland and X11)
 - Full colors: 16, 256 and true color, bold, italic, underline, strikethrough
 - Ligatures, wide characters (CJK), emoji, gap-free block elements
@@ -25,6 +30,14 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 
 | Shortcut | Action |
 |---|---|
+| Ctrl+Shift+T | New tab |
+| Ctrl+Shift+W | Close pane (last pane closes the tab) |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
+| Alt+1 … Alt+9 | Go to tab 1–9 |
+| Ctrl+Shift+D | Split side by side |
+| Ctrl+Shift+E | Split stacked |
+| Alt+Arrow keys | Move between panes |
+| Ctrl+Shift+S | Sync input to all panes of the tab |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 | Shift+Insert | Paste |
 | Middle click | Paste selection |
@@ -45,7 +58,6 @@ cargo build --release
 
 ## Roadmap
 
-- v0.2 Tabs and resizable splits
 - v0.3 Themes, configuration file, favorites
 - v0.4 Shell integration: command blocks, prompt styles (bash, zsh, fish)
 - v0.5 SSH manager based on `~/.ssh/config`

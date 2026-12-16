@@ -2,6 +2,19 @@
 
 Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung = letzte Zahl).
 
+## 0.2.0
+
+- Tabs: Leiste oben mit Akzentlinie am aktiven Tab, + für neuen Tab, × und Mittelklick zum Schließen
+- Tabs umbenennen per Doppelklick (leerer Name = wieder automatischer Titel), mit der Maus verschieben
+- Splits nebeneinander (Strg+Shift+D) und untereinander (Strg+Shift+E), beliebig verschachtelt
+- Trennlinie (4 px) mit der Maus verschiebbar, leuchtet beim Darüberfahren
+- Aktiver Bereich klar erkennbar: Akzent-Rahmen, andere Bereiche abgedunkelt mit umrandetem Cursor
+- Sync (Strg+Shift+S): Eingaben gehen an alle Bereiche im Tab, orange Rahmen und SYNC-Plakette am Tab
+- Neue Tabs und Bereiche starten im Ordner des aktiven Bereichs
+- Tastenkürzel: Strg+Shift+T/W, Strg+Bild hoch/runter, Alt+1-9, Alt+Pfeiltasten
+- Beendet sich eine Shell, schließt sich nur ihr Bereich; letzter Bereich schließt den Tab
+- Fenstertitel zeigt den aktiven Tab
+
 ## 0.1.0
 
 - Erstes Terminal-Fenster: startet die Standard-Shell, GPU-gezeichnet (Wayland und X11)
