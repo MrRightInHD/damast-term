@@ -16,6 +16,21 @@ pub struct TabInfo {
     pub sync: bool,
     /// Farbe, wenn im aktiven Bereich des Tabs ssh läuft
     pub ssh: Option<Color>,
+    /// Was im Hintergrund passiert ist
+    pub badge: Option<Badge>,
+}
+
+/// Hinweis an Tabs im Hintergrund (wichtigstes zuerst).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Badge {
+    /// Neue Ausgabe
+    Activity,
+    /// Befehl erfolgreich fertig
+    Done,
+    /// Programm hat gepiept oder eine Meldung geschickt
+    Bell,
+    /// Befehl mit Fehler beendet
+    Failed,
 }
 
 pub struct BarState<'a> {
@@ -86,6 +101,15 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
             );
         }
         content = content.push(label);
+        if let Some(badge) = tab.badge {
+            let (symbol, color, size) = match badge {
+                Badge::Activity => ("●", Color { a: 0.8, ..accent }, 9),
+                Badge::Done => ("✓", to_iced(theme.ansi[2]), 13),
+                Badge::Bell => ("●", sync_color, 11),
+                Badge::Failed => ("✗", to_iced(theme.ansi[1]), 13),
+            };
+            content = content.push(text(symbol).font(FONT).size(size).color(color));
+        }
 
         let close_color = if is_active || is_hovered { muted } else { Color { a: 0.45, ..muted } };
         content = content.push(

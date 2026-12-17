@@ -195,7 +195,7 @@ pub fn color_of(name: Option<&str>, theme: &Theme) -> Option<Color> {
     Some(to_iced(rgb))
 }
 
-fn panel_style(ui: &Theme) -> impl Fn(&iced::Theme) -> container::Style {
+pub fn panel_style(ui: &Theme) -> impl Fn(&iced::Theme) -> container::Style {
     let bg = to_iced(ui.chrome);
     let border = to_iced(ui.separator);
     move |_| container::Style {
@@ -205,7 +205,7 @@ fn panel_style(ui: &Theme) -> impl Fn(&iced::Theme) -> container::Style {
     }
 }
 
-fn overlay<'a>(content: Element<'a, Message>, on_outside: Message) -> Element<'a, Message> {
+pub fn overlay<'a>(content: Element<'a, Message>, on_outside: Message) -> Element<'a, Message> {
     // Klick neben das Fenster schließt, Klicks im Fenster nicht
     // Normaler Zeiger im Fenster, sonst schlägt der Text-Zeiger des Terminals darunter durch
     let content = mouse_area(content).on_press(Message::Noop).interaction(mouse::Interaction::Idle);

@@ -5,7 +5,10 @@ mod config;
 mod highlight;
 mod history;
 mod input;
+mod palette;
 mod picker;
+mod search;
+mod session;
 mod shell;
 mod shortcuts;
 mod ssh;
@@ -15,7 +18,7 @@ mod terminal;
 mod theme;
 mod widget;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -116,6 +119,20 @@ pub enum Message {
     PickerCancel,
     ToggleFavorite(String),
     Noop,
+    // Befehlspalette
+    PaletteFilter(String),
+    PaletteMove(i32),
+    PaletteHover(usize, bool),
+    /// Ausführen: angeklickter Eintrag oder (None) der ausgewählte
+    PaletteRun(Option<usize>),
+    PaletteClose,
+    // Suche
+    SearchInput(String),
+    SearchToggle(search::Toggle),
+    SearchStep {
+        up: bool,
+    },
+    SearchClose,
     // SSH-Fenster
     SshFilter(String),
     SshMove(i32),
@@ -146,6 +163,8 @@ struct Tab {
     /// Vom Benutzer vergebener Name
     name: Option<String>,
     sync: bool,
+    /// Hinweis, was im Hintergrund passiert ist
+    badge: Option<tabbar::Badge>,
 }
 
 impl Tab {
@@ -188,10 +207,22 @@ struct App {
     dragging_tab: Option<usize>,
     renaming: Option<(usize, String)>,
     picker: Option<Picker>,
+    palette: Option<palette::Palette>,
+    search: Option<search::Search>,
+    /// Zuletzt geschlossene Suche (Text und Schalter bleiben fürs nächste Mal)
+    last_search: Option<search::Search>,
     ssh_panel: Option<sshpanel::Panel>,
     ssh_meta: ssh::Meta,
     /// Sitzungen, in denen gerade ssh läuft: Sitzung -> Host
     ssh_active: HashMap<u64, String>,
+    /// Bereiche, die das SSH-Fenster geöffnet hat (nur die Verbindung, keine Shell)
+    managed_ssh: HashSet<u64>,
+    /// Befehl, der getippt wird, sobald die Shell bereit ist (wiederhergestelltes ssh)
+    pending_input: HashMap<u64, String>,
+    /// Zuletzt gespeicherte Sitzung (nur bei Änderungen neu schreiben)
+    session_text: String,
+    /// Letzte Desktop-Meldung je Sitzung (gegen Meldungsfluten)
+    last_notified: HashMap<u64, std::time::Instant>,
     error: Option<String>,
 }
 
@@ -226,9 +257,16 @@ impl App {
             dragging_tab: None,
             renaming: None,
             picker: None,
+            palette: None,
+            search: None,
+            last_search: None,
             ssh_panel: None,
             ssh_meta: ssh::load_meta(&shell::state_dir()),
             ssh_active: HashMap::new(),
+            last_notified: HashMap::new(),
+            managed_ssh: HashSet::new(),
+            session_text: String::new(),
+            pending_input: HashMap::new(),
             error: None,
         };
         app.reload_themes();
@@ -341,6 +379,290 @@ impl App {
         iced::widget::operation::focus(picker::FILTER_INPUT).chain(self.picker_preview())
     }
 
+    // --- Befehlspalette -----------------------------------------------------
+
+    fn palette_entries(&self) -> Vec<palette::Entry> {
+        use palette::{Command, Entry};
+        let action = |label: &str, keywords: &'static str, action: Action| {
+            Entry::new(label, shortcuts::label(action), keywords, Command::Action(action))
+        };
+        let mut entries = vec![
+            action("Neuer Tab", "new tab open", Action::NewTab),
+            action("Teilen nebeneinander", "split vertical right side", Action::SplitSideBySide),
+            action("Teilen untereinander", "split horizontal down stacked", Action::SplitStacked),
+            action("Bereich schließen", "close pane tab exit", Action::ClosePane),
+            action("Sync ein/aus (alle Bereiche gleichzeitig tippen)", "sync broadcast input", Action::ToggleSync),
+            action("Suchen …", "search find grep", Action::Search),
+            action("Theme wählen …", "theme colors farben color scheme", Action::ThemePicker),
+            action("SSH-Verbindungen …", "ssh server host remote connect", Action::SshManager),
+            Entry::new("Tab umbenennen", "Doppelklick", "rename tab name", Command::RenameTab),
+            action("Kopieren (Markierung oder Ausgabe des Befehls)", "copy clipboard", Action::Copy),
+            action("Befehl kopieren", "copy command", Action::CopyCommand),
+            action("Einfügen", "paste clipboard", Action::Paste),
+            action("Vorheriger Befehl", "previous command block jump", Action::PrevBlock),
+            action("Nächster Befehl", "next command block jump", Action::NextBlock),
+            action("Nächster Tab", "next tab", Action::NextTab),
+            action("Vorheriger Tab", "previous tab", Action::PrevTab),
+            action("Schrift größer", "zoom in font bigger", Action::ZoomIn),
+            action("Schrift kleiner", "zoom out font smaller", Action::ZoomOut),
+            action("Schrift Standardgröße", "zoom reset font default", Action::ZoomReset),
+            Entry::new("Einstellungen öffnen (config.toml)", "", "config settings preferences", Command::OpenConfig),
+        ];
+        for (style, description) in [
+            ("damast", "Powerline"),
+            ("minimal", "nur Ordner"),
+            ("arrow", "Pfeil"),
+            ("classic", "user@host:pfad$"),
+            ("twoline", "zweizeilig"),
+            ("none", "eigener Prompt der Shell"),
+        ] {
+            let current = if self.config.prompt == style { "aktiv" } else { description };
+            entries.push(Entry::new(format!("Prompt-Stil: {style}"), current, "prompt style", Command::Prompt(style)));
+        }
+        for (index, tab) in self.tabs.iter().enumerate() {
+            let hint = if index < 9 { format!("Alt+{}", index + 1) } else { String::new() };
+            entries.push(Entry::new(
+                format!("Tab: {}", self.tab_label(tab)),
+                hint,
+                "tab switch go",
+                Command::Tab(index),
+            ));
+        }
+        for host in ssh::load_hosts() {
+            let address = host.address();
+            entries.push(Entry::new(format!("SSH: {}", host.alias), address, "ssh connect", Command::Ssh(host.alias)));
+        }
+        entries
+    }
+
+    fn open_palette(&mut self) -> Task<Message> {
+        self.renaming = None;
+        self.picker = None;
+        self.ssh_panel = None;
+        self.palette = Some(palette::Palette::new(self.palette_entries()));
+        iced::widget::operation::focus(palette::FILTER_INPUT)
+    }
+
+    fn palette_scroll(&self) -> Task<Message> {
+        let Some(palette) = &self.palette else { return Task::none() };
+        iced::widget::operation::scroll_to(palette::LIST, AbsoluteOffset { x: None, y: Some(palette.scroll_offset()) })
+    }
+
+    fn run_command(&mut self, command: palette::Command) -> Task<Message> {
+        use palette::Command;
+        match command {
+            Command::Action(action) => self.handle_action(action),
+            Command::RenameTab => self.update(Message::StartRename(self.active)),
+            Command::OpenConfig => {
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(config::path())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                Task::none()
+            }
+            Command::Prompt(style) => {
+                self.config.prompt = style.to_string();
+                shell::write_prompt_style(style);
+                if let Err(err) = config::save_prompt(style) {
+                    self.config_error = Some(err);
+                }
+                self.config_modified = config::last_modified();
+                Task::none()
+            }
+            Command::Tab(index) => {
+                self.select_tab(index);
+                Task::none()
+            }
+            Command::Ssh(alias) => {
+                let id = self.new_tab_with(Some(ssh::connect_command(&alias)));
+                self.ssh_meta.hosts.entry(alias.clone()).or_default().last_used = Some(ssh::now());
+                ssh::save_meta(&shell::state_dir(), &self.ssh_meta);
+                if let Some(id) = id {
+                    self.ssh_active.insert(id, alias);
+                    self.managed_ssh.insert(id);
+                }
+                Task::none()
+            }
+        }
+    }
+
+    // --- Suche ---------------------------------------------------------------
+
+    fn open_search(&mut self) -> Task<Message> {
+        let Some(terminal) = self.focused() else { return Task::none() };
+        let id = terminal.id;
+        // Markierter Text (eine Zeile) wird zum Suchtext
+        let selected = terminal.selection_text().filter(|t| !t.contains('\n') && t.len() < 200);
+        match &mut self.search {
+            Some(search) if search.terminal == id && selected.is_none() => {}
+            _ => {
+                let previous = self.search.take().or_else(|| self.last_search.take());
+                let query = selected.or_else(|| previous.as_ref().map(|s| s.query.clone())).unwrap_or_default();
+                let mut search = search::Search::new(id, query);
+                if let Some(previous) = previous {
+                    search.case_sensitive = previous.case_sensitive;
+                    search.regex = previous.regex;
+                    search.only_block = previous.only_block;
+                }
+                self.search = Some(search);
+                self.search_update(false);
+            }
+        }
+        iced::widget::operation::focus(search::INPUT).chain(iced::widget::operation::select_all(search::INPUT))
+    }
+
+    fn close_search(&mut self) {
+        if let Some(mut search) = self.search.take() {
+            search.matches.clear();
+            self.last_search = Some(search);
+        }
+    }
+
+    /// Sucht neu und zeigt den aktuellen Treffer, wenn `reveal`.
+    fn search_update(&mut self, keep: bool) {
+        let Some(search) = &mut self.search else { return };
+        let Some(terminal) = self.terminals.get(&search.terminal) else {
+            self.search = None;
+            return;
+        };
+        search.refresh(terminal, keep);
+        if !keep && let Some(m) = search.current_match() {
+            terminal.reveal(m.start().line.0);
+        }
+    }
+
+    // --- Sitzung ------------------------------------------------------------
+
+    fn capture_session(&self) -> session::Session {
+        fn node(app: &App, panes: &pane_grid::State<u64>, n: &pane_grid::Node) -> session::Node {
+            match n {
+                pane_grid::Node::Split { axis, ratio, a, b, .. } => session::Node::Split {
+                    vertical: *axis == Axis::Vertical,
+                    ratio: *ratio,
+                    a: Box::new(node(app, panes, a)),
+                    b: Box::new(node(app, panes, b)),
+                },
+                pane_grid::Node::Pane(pane) => {
+                    let id = panes.get(*pane).copied().unwrap_or_default();
+                    session::Node::Pane(session::PaneState {
+                        cwd: app.terminals.get(&id).and_then(Terminal::current_dir),
+                        ssh: app.ssh_active.get(&id).cloned(),
+                        ssh_managed: app.managed_ssh.contains(&id),
+                    })
+                }
+            }
+        }
+        // Reihenfolge der Bereiche wie in session::Node::panes
+        fn order(panes: &pane_grid::State<u64>, n: &pane_grid::Node, out: &mut Vec<u64>) {
+            match n {
+                pane_grid::Node::Split { a, b, .. } => {
+                    order(panes, a, out);
+                    order(panes, b, out);
+                }
+                pane_grid::Node::Pane(pane) => out.extend(panes.get(*pane).copied()),
+            }
+        }
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let mut ids = Vec::new();
+                order(&tab.panes, tab.panes.layout(), &mut ids);
+                let focused = tab.focused_terminal();
+                session::TabState {
+                    name: tab.name.clone(),
+                    sync: tab.sync,
+                    focus: ids.iter().position(|id| Some(*id) == focused).unwrap_or(0),
+                    layout: node(self, &tab.panes, tab.panes.layout()),
+                }
+            })
+            .collect();
+        session::Session { active: self.active, tabs }
+    }
+
+    fn save_session(&mut self) {
+        if !self.config.restore_session || self.tabs.is_empty() {
+            return;
+        }
+        let session = self.capture_session();
+        if let Some(text) = session::save(&shell::state_dir(), &session, &self.session_text) {
+            self.session_text = text;
+        }
+    }
+
+    /// Baut Tabs und Bereiche aus der gespeicherten Sitzung. SSH-Verbindungen werden neu aufgebaut.
+    fn restore_session(&mut self, saved: session::Session) {
+        for tab in saved.tabs {
+            let mut ids = Vec::new();
+            let Some(configuration) = self.restore_node(&tab.layout, &mut ids) else { continue };
+            let panes = pane_grid::State::with_configuration(configuration);
+            let focused_id = ids.get(tab.focus).or(ids.first()).copied();
+            let Some(focus) = panes.iter().find(|(_, id)| Some(**id) == focused_id).map(|(p, _)| *p) else { continue };
+            let sync = tab.sync && panes.len() > 1;
+            self.tabs.push(Tab { panes, focus, name: tab.name, sync, badge: None });
+        }
+        self.active = saved.active.min(self.tabs.len().saturating_sub(1));
+    }
+
+    fn restore_node(&mut self, node: &session::Node, ids: &mut Vec<u64>) -> Option<pane_grid::Configuration<u64>> {
+        match node {
+            session::Node::Split { vertical, ratio, a, b } => {
+                let a = self.restore_node(a, ids);
+                let b = self.restore_node(b, ids);
+                match (a, b) {
+                    (Some(a), Some(b)) => Some(pane_grid::Configuration::Split {
+                        axis: if *vertical { Axis::Vertical } else { Axis::Horizontal },
+                        ratio: ratio.clamp(0.05, 0.95),
+                        a: Box::new(a),
+                        b: Box::new(b),
+                    }),
+                    // Ein Bereich ließ sich nicht starten: der andere bekommt den Platz
+                    (a, b) => a.or(b),
+                }
+            }
+            session::Node::Pane(pane) => {
+                let cwd = pane.cwd.clone().filter(|dir| dir.is_dir());
+                let id = match (&pane.ssh, pane.ssh_managed) {
+                    (Some(host), true) => {
+                        let id = self.spawn_command(cwd, Some(ssh::connect_command(host)))?;
+                        self.managed_ssh.insert(id);
+                        self.ssh_active.insert(id, host.clone());
+                        id
+                    }
+                    (Some(host), false) => {
+                        // ssh war in einer Shell getippt: Shell starten und ssh dort wieder aufrufen
+                        let id = self.spawn_command(cwd, None)?;
+                        let host = shell_quote(host);
+                        let separator = if host.starts_with('-') { "-- " } else { "" };
+                        self.pending_input.insert(id, format!("ssh {separator}{host}\r"));
+                        id
+                    }
+                    (None, _) => self.spawn_command(cwd, None)?,
+                };
+                ids.push(id);
+                Some(pane_grid::Configuration::Pane(id))
+            }
+        }
+    }
+
+    /// Name einer Sitzung für Meldungen: Tab-Name, SSH-Host oder Titel.
+    fn session_name(&self, id: u64) -> String {
+        if let Some(host) = self.ssh_active.get(&id) {
+            return format!("SSH {host}");
+        }
+        match self.tabs.iter().find(|t| t.pane_of(id).is_some()) {
+            Some(tab) => tab.name.clone().or_else(|| self.titles.get(&id).cloned()).unwrap_or_else(|| "Shell".into()),
+            None => "Shell".into(),
+        }
+    }
+
+    /// Fokussierte Sitzung im aktiven Tab
+    fn focused(&self) -> Option<&Terminal> {
+        let id = self.tabs.get(self.active)?.focused_terminal()?;
+        self.terminals.get(&id)
+    }
+
     // --- Tabs und Bereiche -------------------------------------------------
 
     fn tab_label(&self, tab: &Tab) -> String {
@@ -417,7 +739,7 @@ impl App {
         let id = self.spawn_command(cwd, command)?;
         {
             let (panes, focus) = pane_grid::State::new(id);
-            self.tabs.push(Tab { panes, focus, name: None, sync: false });
+            self.tabs.push(Tab { panes, focus, name: None, sync: false, badge: None });
             self.active = self.tabs.len() - 1;
         }
         Some(id)
@@ -474,6 +796,7 @@ impl App {
         };
         if let Some(id) = id {
             self.ssh_active.insert(id, alias);
+            self.managed_ssh.insert(id);
         }
         Task::none()
     }
@@ -586,9 +909,71 @@ impl App {
     // --- Nachrichten -------------------------------------------------------
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle_message(message);
+        // Was man sieht, braucht keinen Hinweis mehr
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.badge = None;
+        }
+        task
+    }
+
+    /// Tippt wartende Befehle, sobald die Shell ihren Prompt zeigt
+    /// (ohne Shell-Integration nach 2 Sekunden).
+    fn send_pending_input(&mut self) {
+        if self.pending_input.is_empty() {
+            return;
+        }
+        let ready: Vec<u64> = self
+            .pending_input
+            .keys()
+            .copied()
+            .filter(|id| self.terminals.get(id).is_none_or(|t| t.at_prompt() || t.age() > Duration::from_secs(2)))
+            .collect();
+        for id in ready {
+            if let (Some(text), Some(terminal)) = (self.pending_input.remove(&id), self.terminals.get(&id)) {
+                terminal.input(text.into_bytes());
+            }
+        }
+    }
+
+    /// Setzt einen Hinweis am Tab einer Sitzung, wenn der Tab gerade nicht sichtbar ist.
+    fn mark_tab(&mut self, id: u64, badge: tabbar::Badge) -> bool {
+        // Gerade gestartete Bereiche zeichnen ihren Prompt, das ist keine Neuigkeit
+        if badge == tabbar::Badge::Activity && self.terminals.get(&id).is_some_and(|t| t.age() < Duration::from_secs(3))
+        {
+            return false;
+        }
+        let Some(index) = self.tabs.iter().position(|t| t.pane_of(id).is_some()) else { return false };
+        if index == self.active {
+            return false;
+        }
+        let tab = &mut self.tabs[index];
+        tab.badge = tab.badge.max(Some(badge));
+        true
+    }
+
+    /// Desktop-Meldung, höchstens alle 3 Sekunden je Sitzung. Lässt die Taskleiste blinken.
+    fn desktop_notify(&mut self, id: u64, title: &str, body: &str, icon: &str) -> Task<Message> {
+        let now = std::time::Instant::now();
+        if self.last_notified.get(&id).is_some_and(|last| now.duration_since(*last) < Duration::from_secs(3)) {
+            return Task::none();
+        }
+        self.last_notified.insert(id, now);
+        send_notification(title, body, icon);
+        window::latest()
+            .and_then(|window| window::request_user_attention(window, Some(window::UserAttention::Informational)))
+    }
+
+    fn handle_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::PtyReady(sender) => {
                 self.sender = Some(sender);
+                if self.tabs.is_empty()
+                    && self.config.restore_session
+                    && let Some(saved) = session::load(&shell::state_dir())
+                {
+                    self.restore_session(saved);
+                }
                 if self.tabs.is_empty() {
                     self.new_tab();
                 }
@@ -597,6 +982,7 @@ impl App {
             Message::WindowFocus(focused) => self.window_focused = focused,
             Message::Input(id, bytes) => {
                 self.blink_on = true;
+                self.last_notified.remove(&id);
                 for target in self.input_targets(id) {
                     if let Some(terminal) = self.terminals.get(&target) {
                         terminal.input(bytes.clone());
@@ -672,6 +1058,13 @@ impl App {
                 if self.picker.is_some() {
                     return self.update(Message::PickerCancel);
                 }
+                if self.palette.take().is_some() {
+                    return Task::none();
+                }
+                if self.ssh_panel.is_none() && self.search.is_some() {
+                    self.close_search();
+                    return Task::none();
+                }
                 if let Some(panel) = &mut self.ssh_panel {
                     if panel.form.is_some() {
                         panel.form = None;
@@ -683,6 +1076,10 @@ impl App {
             Message::CheckConfig => {
                 self.check_config();
                 self.detect_ssh();
+                // Neue Ausgabe verschiebt die Treffer, also neu suchen
+                self.search_update(true);
+                self.send_pending_input();
+                self.save_session();
             }
             Message::SshFilter(value) => {
                 if let Some(panel) = &mut self.ssh_panel {
@@ -869,6 +1266,67 @@ impl App {
                     }
                 }
             }
+            Message::PaletteFilter(value) => {
+                if let Some(palette) = &mut self.palette {
+                    palette.filter = value;
+                    palette.selected = 0;
+                    palette.hovered = None;
+                }
+                return self.palette_scroll();
+            }
+            Message::PaletteMove(delta) => {
+                if let Some(palette) = &mut self.palette {
+                    let count = palette.visible().len() as i32;
+                    if count > 0 {
+                        palette.selected = (palette.selected as i32 + delta).clamp(0, count - 1) as usize;
+                    }
+                }
+                return self.palette_scroll();
+            }
+            Message::PaletteHover(index, inside) => {
+                if let Some(palette) = &mut self.palette {
+                    if inside {
+                        palette.hovered = Some(index);
+                    } else if palette.hovered == Some(index) {
+                        palette.hovered = None;
+                    }
+                }
+            }
+            Message::PaletteRun(index) => {
+                let command = self.palette.as_mut().and_then(|p| {
+                    if let Some(index) = index {
+                        p.selected = index;
+                    }
+                    p.selected_command()
+                });
+                self.palette = None;
+                if let Some(command) = command {
+                    return self.run_command(command);
+                }
+            }
+            Message::PaletteClose => self.palette = None,
+            Message::SearchInput(value) => {
+                if let Some(search) = &mut self.search {
+                    search.query = value;
+                }
+                self.search_update(false);
+            }
+            Message::SearchToggle(toggle) => {
+                if let Some(search) = &mut self.search {
+                    search.toggle(toggle);
+                }
+                self.search_update(false);
+                return iced::widget::operation::focus(search::INPUT);
+            }
+            Message::SearchStep { up } => {
+                if let Some(search) = &mut self.search {
+                    search.step(up);
+                    if let (Some(m), Some(terminal)) = (search.current_match(), self.terminals.get(&search.terminal)) {
+                        terminal.reveal(m.start().line.0);
+                    }
+                }
+            }
+            Message::SearchClose => self.close_search(),
             Message::Noop => {}
         }
         Task::none()
@@ -910,12 +1368,41 @@ impl App {
                 }
             }
             Action::ThemePicker => return self.open_picker(),
+            Action::Palette => return self.open_palette(),
+            Action::Search => return self.open_search(),
             Action::SshManager => return self.open_ssh(),
             Action::ZoomIn => self.font_size = (self.font_size + 1.0).min(MAX_FONT_SIZE),
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
             Action::ZoomReset => self.font_size = self.config.font_size,
-            // Werden direkt im Terminal-Widget erledigt
-            Action::Copy | Action::Paste | Action::CopyCommand | Action::PrevBlock | Action::NextBlock => {}
+            // Per Taste erledigt das Terminal-Widget diese selbst, hier kommen sie aus der Palette
+            Action::Copy => {
+                let text = self
+                    .focused()
+                    .and_then(|t| t.selection_text().or_else(|| t.selected_block().and_then(|b| t.block_output(b))));
+                if let Some(text) = text {
+                    return iced::clipboard::write(text);
+                }
+            }
+            Action::CopyCommand => {
+                if let Some(text) = self.focused().and_then(|t| t.selected_block().and_then(|b| t.block_command(b))) {
+                    return iced::clipboard::write(text);
+                }
+            }
+            Action::Paste => {
+                if let Some(id) = self.focused().map(|t| t.id) {
+                    return iced::clipboard::read().map(move |text| match text {
+                        Some(text) => Message::Paste(id, text),
+                        None => Message::Noop,
+                    });
+                }
+            }
+            Action::PrevBlock | Action::NextBlock => {
+                let direction =
+                    if action == Action::PrevBlock { terminal::Jump::Previous } else { terminal::Jump::Next };
+                if let Some(t) = self.focused() {
+                    t.set_selected_block(t.jump(direction));
+                }
+            }
         }
         Task::none()
     }
@@ -931,9 +1418,20 @@ impl App {
             Notice::CommandFinished { command, exit, duration } => {
                 // Neu installierte Programme sollen sofort grün erscheinen
                 highlight::refresh_executables();
+                let badge = if *exit == 0 { tabbar::Badge::Done } else { tabbar::Badge::Failed };
+                let hidden = self.mark_tab(id, badge);
                 let limit = self.config.notify_after;
-                if limit > 0 && duration.as_secs() >= limit && !self.window_focused {
-                    notify(command.as_deref().unwrap_or("Befehl"), *exit, *duration);
+                if limit > 0 && duration.as_secs() >= limit && (!self.window_focused || hidden) {
+                    let (title, body, icon) = command_message(command.as_deref().unwrap_or("Befehl"), *exit, *duration);
+                    return self.desktop_notify(id, &title, &body, icon);
+                }
+                Task::none()
+            }
+            Notice::Notification { title, body } => {
+                let hidden = self.mark_tab(id, tabbar::Badge::Bell);
+                if !self.window_focused || hidden {
+                    let title = title.clone().unwrap_or_else(|| self.session_name(id));
+                    return self.desktop_notify(id, &title, body, "dialog-information");
                 }
                 Task::none()
             }
@@ -941,6 +1439,23 @@ impl App {
     }
 
     fn handle_pty_event(&mut self, id: u64, event: &TermEvent) -> Task<Message> {
+        if !self.terminals.contains_key(&id) {
+            return Task::none();
+        }
+        match event {
+            TermEvent::Wakeup => {
+                self.mark_tab(id, tabbar::Badge::Activity);
+                self.send_pending_input();
+            }
+            TermEvent::Bell => {
+                let hidden = self.mark_tab(id, tabbar::Badge::Bell);
+                if !self.window_focused || hidden {
+                    let name = self.session_name(id);
+                    return self.desktop_notify(id, "🔔 Glocke", &name, "dialog-information");
+                }
+            }
+            _ => {}
+        }
         let Some(terminal) = self.terminals.get(&id) else { return Task::none() };
         match event {
             TermEvent::Wakeup => terminal.wakeup_handled(),
@@ -995,6 +1510,7 @@ impl App {
                     .map(|t| tabbar::TabInfo {
                         label: self.tab_label(t),
                         sync: t.sync,
+                        badge: t.badge,
                         ssh: t.focused_terminal().and_then(|id| self.ssh_info(id)).map(|(_, color)| color),
                     })
                     .collect(),
@@ -1012,7 +1528,11 @@ impl App {
         } else {
             Highlight::None
         };
-        let keyboard_free = self.renaming.is_none() && self.picker.is_none() && self.ssh_panel.is_none();
+        let keyboard_free = self.renaming.is_none()
+            && self.picker.is_none()
+            && self.ssh_panel.is_none()
+            && self.palette.is_none()
+            && self.search.is_none();
         let style = widget::Style {
             font: self.font,
             font_size: self.font_size,
@@ -1029,6 +1549,12 @@ impl App {
                     let active = pane == tab.focus && keyboard_free;
                     TerminalView::new(terminal, &self.theme, style, active, highlight, &self.history)
                         .ssh(self.ssh_info(*id))
+                        .search(
+                            self.search
+                                .as_ref()
+                                .filter(|s| s.terminal == *id)
+                                .map(|s| (s.matches.as_slice(), s.current)),
+                        )
                         .into()
                 }
                 None => container(text("")).into(),
@@ -1066,10 +1592,16 @@ impl App {
                     }),
             );
         }
-        let main = main.push(body);
+        let mut main = main.push(body);
+        if let Some(search) = &self.search {
+            main = main.push(search::view(search, &self.theme));
+        }
 
         if let Some(panel) = &self.ssh_panel {
             return stack![main, sshpanel::view(panel, &self.ssh_meta, &self.theme)].into();
+        }
+        if let Some(palette) = &self.palette {
+            return stack![main, palette::view(palette, &self.theme)].into();
         }
         match &self.picker {
             Some(picker) => {
@@ -1089,6 +1621,12 @@ impl App {
         ];
         if self.picker.is_some() {
             subscriptions.push(event::listen_with(picker_keys));
+        }
+        if self.palette.is_some() {
+            subscriptions.push(event::listen_with(palette_keys));
+        }
+        if self.search.is_some() && self.palette.is_none() && self.ssh_panel.is_none() && self.picker.is_none() {
+            subscriptions.push(event::listen_with(search_keys));
         }
         match self.ssh_panel.as_ref().map(|p| p.form.is_some()) {
             Some(false) => subscriptions.push(event::listen_with(ssh_keys)),
@@ -1141,6 +1679,34 @@ fn ssh_form_keys(event: iced::Event, _status: event::Status, _window: window::Id
     }
 }
 
+/// Enter in der Suche: nach oben, mit Shift nach unten. F3 ebenso.
+fn search_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    use keyboard::key::Named;
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), modifiers, .. }) = event
+    else {
+        return None;
+    };
+    match named {
+        Named::Enter | Named::F3 => Some(Message::SearchStep { up: !modifiers.shift() }),
+        _ => None,
+    }
+}
+
+/// Pfeiltasten in der Befehlspalette (Enter erledigt das Suchfeld).
+fn palette_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    use keyboard::key::Named;
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), .. }) = event else {
+        return None;
+    };
+    match named {
+        Named::ArrowUp => Some(Message::PaletteMove(-1)),
+        Named::ArrowDown => Some(Message::PaletteMove(1)),
+        Named::PageUp => Some(Message::PaletteMove(-8)),
+        Named::PageDown => Some(Message::PaletteMove(8)),
+        _ => None,
+    }
+}
+
 fn picker_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     use keyboard::key::Named;
     match event {
@@ -1180,18 +1746,30 @@ fn clean_title(title: &str) -> String {
     if shortened.is_empty() { "Shell".to_string() } else { shortened }
 }
 
-/// Desktop-Benachrichtigung über notify-send (KDE, GNOME ...), falls vorhanden.
-fn notify(command: &str, exit: i32, duration: Duration) {
+/// Für die Shell sicher in einfache Anführungszeichen gesetzt.
+fn shell_quote(text: &str) -> String {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "@._-:".contains(c)) {
+        return text.to_string();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Text der Meldung für einen fertigen Befehl: (Titel, Text, Symbol).
+fn command_message(command: &str, exit: i32, duration: Duration) -> (String, String, &'static str) {
     let short: String = command.chars().take(60).collect();
     let secs = duration.as_secs();
     let time = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
-    let (title, icon) = if exit == 0 {
-        (format!("✓ Fertig nach {time}"), "dialog-information")
+    if exit == 0 {
+        (format!("✓ Fertig nach {time}"), short, "dialog-information")
     } else {
-        (format!("✗ Fehler {exit} nach {time}"), "dialog-error")
-    };
+        (format!("✗ Fehler {exit} nach {time}"), short, "dialog-error")
+    }
+}
+
+/// Desktop-Benachrichtigung über notify-send (KDE, GNOME ...), falls vorhanden.
+fn send_notification(title: &str, body: &str, icon: &str) {
     let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=Damast", "--icon", icon, &title, &short])
+        .args(["--app-name=Damast", "--icon", icon, title, body])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();

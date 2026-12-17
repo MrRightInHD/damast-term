@@ -4,9 +4,10 @@
 use std::cell::Cell as StdCell;
 
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::Side;
+use alacritty_terminal::index::{Line, Side};
 use alacritty_terminal::selection::SelectionType;
 use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::search::Match;
 use alacritty_terminal::term::{TermMode, point_to_viewport};
 use alacritty_terminal::vte::ansi::CursorShape;
 use iced::advanced::clipboard::Kind as ClipboardKind;
@@ -79,6 +80,8 @@ pub struct TerminalView<'a> {
     history: &'a History,
     /// Host und Farbe, wenn in diesem Bereich ssh läuft
     ssh: Option<(String, Color)>,
+    /// Suchtreffer und aktueller Treffer
+    search: Option<(&'a [Match], Option<usize>)>,
 }
 
 impl<'a> TerminalView<'a> {
@@ -90,11 +93,16 @@ impl<'a> TerminalView<'a> {
         highlight: Highlight,
         history: &'a History,
     ) -> Self {
-        Self { terminal, theme, style, active, highlight, history, ssh: None }
+        Self { terminal, theme, style, active, highlight, history, ssh: None, search: None }
     }
 
     pub fn ssh(mut self, ssh: Option<(String, Color)>) -> Self {
         self.ssh = ssh;
+        self
+    }
+
+    pub fn search(mut self, search: Option<(&'a [Match], Option<usize>)>) -> Self {
+        self.search = search;
         self
     }
 }
@@ -165,8 +173,6 @@ struct State {
     reported_button: Option<u8>,
     last_report_cell: Option<(usize, usize)>,
     scroll_pixels: f32,
-    /// Markierter Befehlsblock (Nummer des Prompts)
-    selected_block: Option<u64>,
 }
 
 impl State {
@@ -259,7 +265,6 @@ impl TerminalView<'_> {
 
     fn handle_key(
         &self,
-        state: &mut State,
         key: &Key,
         text: Option<&str>,
         mods: Modifiers,
@@ -297,19 +302,19 @@ impl TerminalView<'_> {
                     let text = self
                         .terminal
                         .selection_text()
-                        .or_else(|| state.selected_block.and_then(|id| self.terminal.block_output(id)));
+                        .or_else(|| self.terminal.selected_block().and_then(|id| self.terminal.block_output(id)));
                     if let Some(text) = text {
                         clipboard.write(ClipboardKind::Standard, text);
                     }
                 }
                 Action::CopyCommand => {
-                    if let Some(text) = state.selected_block.and_then(|id| self.terminal.block_command(id)) {
+                    if let Some(text) = self.terminal.selected_block().and_then(|id| self.terminal.block_command(id)) {
                         clipboard.write(ClipboardKind::Standard, text);
                     }
                 }
                 Action::PrevBlock | Action::NextBlock => {
                     let direction = if action == Action::PrevBlock { Jump::Previous } else { Jump::Next };
-                    state.selected_block = self.terminal.jump(direction);
+                    self.terminal.set_selected_block(self.terminal.jump(direction));
                 }
                 Action::Paste => {
                     if let Some(text) = clipboard.read(ClipboardKind::Standard) {
@@ -337,7 +342,7 @@ impl TerminalView<'_> {
         }
 
         if let Some(bytes) = input::encode(key, text, mods, mode) {
-            state.selected_block = None;
+            self.terminal.set_selected_block(None);
             shell.publish(Message::Input(self.id(), bytes));
             return true;
         }
@@ -453,7 +458,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 state.modifiers = *modifiers;
                 // Nummernblock: die Taste mit NumLock-Zustand nehmen ("8" statt Pfeil hoch)
                 let key = if *location == keyboard::Location::Numpad { modified_key } else { key };
-                if self.active && self.handle_key(state, key, text.as_deref(), *modifiers, clipboard, shell) {
+                if self.active && self.handle_key(key, text.as_deref(), *modifiers, clipboard, shell) {
                     shell.capture_event();
                     shell.request_redraw();
                 }
@@ -485,14 +490,18 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                                 let term = self.terminal.lock();
                                 blocks::prompt_above(&*term, grid_line, 20_000).map(|(_, id)| id)
                             };
-                            state.selected_block = if state.selected_block == block { None } else { block };
+                            self.terminal.set_selected_block(if self.terminal.selected_block() == block {
+                                None
+                            } else {
+                                block
+                            });
                             self.terminal.clear_selection();
                             shell.capture_event();
                             shell.request_redraw();
                             return;
                         }
                         if *button == mouse::Button::Left {
-                            state.selected_block = None;
+                            self.terminal.set_selected_block(None);
                         }
                         if reporting {
                             self.report_mouse(mode, code, state.modifiers, line, column, true);
@@ -633,6 +642,16 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let offset = content.display_offset;
         let selection = content.selection;
         let cursor = content.cursor;
+        // Nur Suchtreffer, die gerade sichtbar sind
+        let view_top = Line(-(offset as i32));
+        let view_bottom = Line(-(offset as i32) + screen_lines as i32 - 1);
+        let (matches, current_match): (Vec<&Match>, Option<&Match>) = match self.search {
+            Some((all, current)) => (
+                all.iter().filter(|m| m.end().line >= view_top && m.start().line <= view_bottom).collect(),
+                current.and_then(|c| all.get(c)),
+            ),
+            None => (Vec::new(), None),
+        };
         let blink_hidden = has_focus && !self.style.blink_on && term.cursor_style().blinking;
         let cursor_visible =
             content.mode.contains(TermMode::SHOW_CURSOR) && cursor.shape != CursorShape::Hidden && !blink_hidden;
@@ -703,6 +722,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             }
             if selection.is_some_and(|s| s.contains(indexed.point)) {
                 bg = theme.selection;
+            }
+            if !matches.is_empty() && matches.iter().any(|m| m.contains(&indexed.point)) {
+                let current = current_match.is_some_and(|m| m.contains(&indexed.point));
+                bg = if current { theme.sync } else { theme.ansi[3] };
+                fg = theme.background;
             }
             if block_cursor && indexed.point == cursor.point {
                 bg = theme.cursor;
@@ -837,7 +861,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 Some(_) => to_iced(theme.ansi[1]),
                 None => continue,
             };
-            let selected = state.selected_block == Some(id);
+            let selected = self.terminal.selected_block() == Some(id);
             let top = origin.y + start as f32 * ch;
             let height = (end - start + 1) as f32 * ch;
             if selected {

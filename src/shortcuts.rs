@@ -17,7 +17,12 @@ pub enum Action {
     SplitStacked,
     FocusPane(Direction),
     ToggleSync,
+    /// Befehlspalette
+    Palette,
+    /// Theme-Auswahl (über die Palette)
     ThemePicker,
+    /// Suche im aktiven Bereich
+    Search,
     /// SSH-Fenster öffnen
     SshManager,
     Copy,
@@ -48,7 +53,8 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
                     "d" => Some(Action::SplitSideBySide),
                     "e" => Some(Action::SplitStacked),
                     "s" => Some(Action::ToggleSync),
-                    "p" => Some(Action::ThemePicker),
+                    "p" => Some(Action::Palette),
+                    "f" => Some(Action::Search),
                     "h" => Some(Action::SshManager),
                     "c" => Some(Action::Copy),
                     "v" => Some(Action::Paste),
@@ -100,5 +106,32 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
             None
         }
         _ => None,
+    }
+}
+
+/// Kürzel zum Anzeigen (Palette, Hilfe). Leer, wenn es keins gibt.
+pub fn label(action: Action) -> &'static str {
+    match action {
+        Action::NewTab => "Strg+Shift+T",
+        Action::ClosePane => "Strg+Shift+W",
+        Action::NextTab => "Strg+Bild↓",
+        Action::PrevTab => "Strg+Bild↑",
+        Action::GotoTab(_) => "Alt+1…9",
+        Action::SplitSideBySide => "Strg+Shift+D",
+        Action::SplitStacked => "Strg+Shift+E",
+        Action::FocusPane(_) => "Alt+Pfeile",
+        Action::ToggleSync => "Strg+Shift+S",
+        Action::Palette => "Strg+Shift+P",
+        Action::ThemePicker => "",
+        Action::Search => "Strg+Shift+F",
+        Action::SshManager => "Strg+Shift+H",
+        Action::Copy => "Strg+Shift+C",
+        Action::CopyCommand => "Strg+Shift+Alt+C",
+        Action::PrevBlock => "Strg+Shift+↑",
+        Action::NextBlock => "Strg+Shift+↓",
+        Action::Paste => "Strg+Shift+V",
+        Action::ZoomIn => "Strg+Shift+Plus",
+        Action::ZoomOut => "Strg+Shift+Minus",
+        Action::ZoomReset => "Strg+Shift+0",
     }
 }

@@ -109,6 +109,19 @@ fn line_wraps<T>(term: &Term<T>, line: i32) -> bool {
 
 /// Ausgabe eines Befehls als Text (ohne Prompt und Eingabe).
 pub fn output_text<T>(term: &Term<T>, prompt: u64) -> Option<String> {
+    let (output_start, end) = output_range(term, prompt)?;
+    let mut text = String::new();
+    for line in output_start..=end {
+        text.push_str(&line_text(term, line));
+        if !line_wraps(term, line) {
+            text.push('\n');
+        }
+    }
+    Some(text.trim_end_matches('\n').to_string())
+}
+
+/// Erste und letzte Zeile der Ausgabe eines Befehls.
+pub fn output_range<T>(term: &Term<T>, prompt: u64) -> Option<(i32, i32)> {
     let top = topmost_line(term);
     let bottom = bottommost_line(term);
     let start = (top..=bottom).find(|&l| line_prompt(term, l) == Some(prompt))?;
@@ -122,14 +135,7 @@ pub fn output_text<T>(term: &Term<T>, prompt: u64) -> Option<String> {
         let row = &term.grid()[Line(l)];
         (0..term.columns()).any(|c| mark_of(&row[Column(c)]) == Some(Mark::Output(prompt)))
     })?;
-    let mut text = String::new();
-    for line in output_start..=end {
-        text.push_str(&line_text(term, line));
-        if !line_wraps(term, line) {
-            text.push('\n');
-        }
-    }
-    Some(text.trim_end_matches('\n').to_string())
+    Some((output_start, end))
 }
 
 /// Wo die Eingabe des aktuellen Prompts beginnt (Zelle nach dem Prompt).

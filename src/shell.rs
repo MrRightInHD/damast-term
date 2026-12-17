@@ -255,6 +255,10 @@ pub struct MarkReader {
 
 const OSC_133: &[u8] = b"\x1b]133;";
 const OSC_DAMAST: &[u8] = b"\x1b]6973;";
+/// Meldungen von Programmen: OSC 9 (iTerm2/ConEmu) und OSC 777;notify (urxvt/VTE)
+const OSC_9: &[u8] = b"\x1b]9;";
+const OSC_777: &[u8] = b"\x1b]777;";
+const PATTERNS: [&[u8]; 4] = [OSC_133, OSC_DAMAST, OSC_9, OSC_777];
 const MAX_SEQUENCE: usize = 256 * 1024;
 
 impl Read for MarkReader {
@@ -305,16 +309,10 @@ impl MarkReader {
                 continue;
             }
             let rest = &input[i..];
-            let pattern = if rest.starts_with(OSC_133) {
-                Some(OSC_133)
-            } else if rest.starts_with(OSC_DAMAST) {
-                Some(OSC_DAMAST)
-            } else {
-                None
-            };
+            let pattern = PATTERNS.into_iter().find(|p| rest.starts_with(p));
             let Some(pattern) = pattern else {
                 // Am Ende könnte eine Markierung angeschnitten sein
-                if OSC_133.starts_with(rest) || OSC_DAMAST.starts_with(rest) {
+                if PATTERNS.iter().any(|p| p.starts_with(rest)) {
                     push(out, &mut written, &input[plain_start..i]);
                     self.carry = rest.to_vec();
                     return written;
@@ -340,13 +338,39 @@ impl MarkReader {
             };
             push(out, &mut written, &input[plain_start..i]);
             let body = String::from_utf8_lossy(&input[body_start..body_end]).into_owned();
-            let replacement = if pattern == OSC_133 { self.handle_133(&body) } else { self.handle_damast(&body) };
+            let replacement = if pattern == OSC_133 {
+                self.handle_133(&body)
+            } else if pattern == OSC_DAMAST {
+                self.handle_damast(&body)
+            } else {
+                self.handle_notification(pattern == OSC_777, &body);
+                String::new()
+            };
             push(out, &mut written, replacement.as_bytes());
             i = body_end + terminator;
             plain_start = i;
         }
         push(out, &mut written, &input[plain_start..]);
         written
+    }
+
+    /// OSC 9;<text> oder OSC 777;notify;<titel>;<text>. OSC 9;4;… ist eine Fortschrittsanzeige
+    /// (z. B. von systemd), keine Meldung.
+    fn handle_notification(&self, is_777: bool, body: &str) {
+        let (title, text) = if is_777 {
+            let mut parts = body.splitn(3, ';');
+            if parts.next() != Some("notify") {
+                return;
+            }
+            (parts.next().map(str::to_string), parts.next().unwrap_or_default().to_string())
+        } else {
+            if body.starts_with("4;") || body.trim().is_empty() {
+                return;
+            }
+            (None, body.to_string())
+        };
+        let clean = |t: &str| t.chars().filter(|c| !c.is_control()).take(200).collect::<String>();
+        self.notify(Notice::Notification { title: title.as_deref().map(clean), body: clean(&text) });
     }
 
     fn handle_133(&mut self, body: &str) -> String {

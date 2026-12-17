@@ -37,6 +37,7 @@ pub struct Config {
     pub highlight: bool,
     pub autosuggest: bool,
     pub notify_after: u64,
+    pub restore_session: bool,
 }
 
 impl Default for Config {
@@ -59,6 +60,7 @@ impl Default for Config {
             highlight: true,
             autosuggest: true,
             notify_after: 10,
+            restore_session: true,
         }
     }
 }
@@ -138,6 +140,11 @@ autosuggest = true
 # Benachrichtigung, wenn ein Befehl länger als so viele Sekunden lief und
 # Damast nicht im Vordergrund ist (0 = aus)
 notify_after = 10
+
+# --- Sitzung ---
+# Beim Start Tabs, Aufteilung, Ordner, Tab-Namen und Sync wiederherstellen,
+# SSH-Verbindungen werden neu aufgebaut. Der Bildschirminhalt wird nicht gespeichert.
+restore_session = true
 "##;
 
 pub fn dir() -> PathBuf {
@@ -158,15 +165,25 @@ pub fn ensure_exists() {
     let path = path();
     if !path.exists() {
         let _ = std::fs::write(&path, TEMPLATE);
-    } else if let Ok(text) = std::fs::read_to_string(&path)
-        && !text.contains("shell_integration")
-    {
-        // Config aus einer älteren Version: neuen Abschnitt mit Kommentaren anhängen,
+    } else if let Ok(text) = std::fs::read_to_string(&path) {
+        // Config aus einer älteren Version: fehlende Abschnitte mit Kommentaren anhängen,
         // die eigenen Einstellungen bleiben unverändert
-        if let Some(start) = TEMPLATE.find("# --- Shell-Integration") {
-            let mut updated = text.trim_end().to_string();
+        let sections = [
+            ("shell_integration", "# --- Shell-Integration", "# --- Sitzung"),
+            ("restore_session", "# --- Sitzung", ""),
+        ];
+        let mut updated = text.trim_end().to_string();
+        for (key, start, end) in sections {
+            if text.contains(key) {
+                continue;
+            }
+            let Some(from) = TEMPLATE.find(start) else { continue };
+            let to = if end.is_empty() { TEMPLATE.len() } else { TEMPLATE.find(end).unwrap_or(TEMPLATE.len()) };
             updated.push_str("\n\n");
-            updated.push_str(&TEMPLATE[start..]);
+            updated.push_str(TEMPLATE[from..to].trim_end());
+        }
+        updated.push('\n');
+        if updated.trim_end() != text.trim_end() {
             let _ = std::fs::write(&path, updated);
         }
     }
@@ -240,6 +257,10 @@ fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut)) -> Result<(), String> 
 
 pub fn save_theme(theme: &str) -> Result<(), String> {
     edit(|doc| doc["theme"] = toml_edit::value(theme))
+}
+
+pub fn save_prompt(style: &str) -> Result<(), String> {
+    edit(|doc| doc["prompt"] = toml_edit::value(style))
 }
 
 pub fn save_favorites(favorites: &[String]) -> Result<(), String> {

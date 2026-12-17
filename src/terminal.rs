@@ -13,9 +13,10 @@ use std::time::Duration;
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::search::{Match, RegexIter, RegexSearch};
 use alacritty_terminal::term::{self, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
@@ -33,6 +34,8 @@ pub enum Notice {
     CommandStarted { command: String },
     /// Ein Befehl ist fertig (für Benachrichtigungen)
     CommandFinished { command: Option<String>, exit: i32, duration: Duration },
+    /// Meldung eines Programms (OSC 9 / OSC 777)
+    Notification { title: Option<String>, body: String },
 }
 
 /// Meldung mit ID der Sitzung.
@@ -126,6 +129,9 @@ pub struct Terminal {
     wakeup_pending: Arc<AtomicBool>,
     child_pid: u32,
     shell: SharedState,
+    /// Markierter Befehlsblock (Nummer des Prompts)
+    selected_block: Cell<Option<u64>>,
+    started: std::time::Instant,
 }
 
 impl Terminal {
@@ -170,7 +176,17 @@ impl Terminal {
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
 
-        Ok(Self { id, term, notifier, size: Cell::new(size), wakeup_pending, child_pid, shell: shell_state })
+        Ok(Self {
+            id,
+            term,
+            notifier,
+            size: Cell::new(size),
+            wakeup_pending,
+            child_pid,
+            shell: shell_state,
+            selected_block: Cell::new(None),
+            started: std::time::Instant::now(),
+        })
     }
 
     /// Zugriff auf den Bildschirmspeicher (gesperrt, solange die Sperre gehalten wird).
@@ -191,6 +207,53 @@ impl Terminal {
     /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.
     pub fn wakeup_handled(&self) {
         self.wakeup_pending.store(false, Ordering::Release);
+    }
+
+    /// Alle Treffer im Verlauf (oder nur in der Ausgabe eines Befehls), höchstens `limit`.
+    pub fn search(&self, regex: &mut RegexSearch, block: Option<u64>, limit: usize) -> Vec<Match> {
+        let term = self.term.lock();
+        let last_column = Column(term.columns().saturating_sub(1));
+        let (top, bottom) = match block {
+            Some(prompt) => match blocks::output_range(&*term, prompt) {
+                Some(range) => range,
+                None => return Vec::new(),
+            },
+            None => (blocks::topmost_line(&*term), blocks::bottommost_line(&*term)),
+        };
+        let start = Point::new(Line(top), Column(0));
+        let end = Point::new(Line(bottom), last_column);
+        RegexIter::new(start, end, Direction::Right, &*term, regex).take(limit).collect()
+    }
+
+    /// Scrollt so, dass die Zeile sichtbar ist (etwa in der Mitte).
+    pub fn reveal(&self, line: i32) {
+        let mut term = self.term.lock();
+        let screen = term.screen_lines() as i32;
+        let offset = term.grid().display_offset() as i32;
+        let visible_top = -offset;
+        if line >= visible_top && line < visible_top + screen {
+            return;
+        }
+        let target = (screen / 2 - line).clamp(0, term.grid().history_size() as i32);
+        term.scroll_display(Scroll::Delta(target - offset));
+    }
+
+    /// Seit wann die Sitzung läuft
+    pub fn age(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    /// Zeigt die Shell gerade ihren Prompt (Shell-Integration)?
+    pub fn at_prompt(&self) -> bool {
+        self.shell().prompt_active
+    }
+
+    pub fn selected_block(&self) -> Option<u64> {
+        self.selected_block.get()
+    }
+
+    pub fn set_selected_block(&self, block: Option<u64>) {
+        self.selected_block.set(block);
     }
 
     pub fn child_pid(&self) -> u32 {
@@ -262,21 +325,33 @@ impl Terminal {
     // --- Befehlsblöcke ---------------------------------------------------
 
     /// Scrollt zum vorherigen/nächsten Befehl. Liefert die Nummer des Prompts.
+    /// Markiert den vorherigen/nächsten Befehl, ausgehend vom markierten (ohne Markierung:
+    /// vom letzten ausgeführten). Der Prompt, an dem gerade getippt wird, zählt nicht.
+    /// Scrollt nur, wenn der Befehl nicht sichtbar ist.
     pub fn jump(&self, direction: Jump) -> Option<u64> {
         let mut term = self.term.lock();
-        let top = -(term.grid().display_offset() as i32);
-        let prompts = blocks::all_prompts(&*term);
-        let target = match direction {
-            Jump::Previous => prompts.iter().rev().find(|(line, _)| *line < top),
-            Jump::Next => prompts.iter().find(|(line, _)| *line > top),
-        };
-        match target {
-            Some(&(line, id)) => {
-                // Zeile des Prompts an den oberen Rand holen
-                let history = term.grid().history_size() as i32;
-                let offset = (-line).clamp(0, history);
-                let delta = offset - term.grid().display_offset() as i32;
-                term.scroll_display(Scroll::Delta(delta));
+        let mut prompts = blocks::all_prompts(&*term);
+        if self.shell().prompt_active {
+            prompts.pop();
+        }
+        let index =
+            match (self.selected_block.get().and_then(|id| prompts.iter().position(|(_, p)| *p == id)), direction) {
+                (Some(i), Jump::Previous) => i.checked_sub(1),
+                (Some(i), Jump::Next) => Some(i + 1).filter(|n| *n < prompts.len()),
+                (None, Jump::Previous) => prompts.len().checked_sub(1),
+                (None, Jump::Next) => None,
+            };
+        match index.map(|i| prompts[i]) {
+            Some((line, id)) => {
+                let screen = term.screen_lines() as i32;
+                let offset = term.grid().display_offset() as i32;
+                let visible = line >= -offset && line < -offset + screen;
+                if !visible {
+                    // Zeile des Prompts an den oberen Rand holen
+                    let history = term.grid().history_size() as i32;
+                    let target = (-line).clamp(0, history);
+                    term.scroll_display(Scroll::Delta(target - offset));
+                }
                 Some(id)
             }
             None => {

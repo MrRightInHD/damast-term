@@ -32,6 +32,15 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 - SSH sessions are marked: SSH badge and colored line on the tab, colored pane frame and a small
   `SSH · host` sign, also when you type `ssh` yourself
 - No passwords or key contents are ever stored, only the path to a key (`IdentityFile`)
+- Command palette (Ctrl+Shift+P): every action with its shortcut, themes, prompt styles,
+  tabs and SSH hosts in one fuzzy-searchable list
+- Search (Ctrl+Shift+F) through the whole scrollback: all matches highlighted, counter,
+  case sensitivity, regular expressions, or only within the output of the selected command
+- Background tabs show what happened: new output, a finished (✓) or failed (✗) command,
+  a bell or a notification from a program (OSC 9 / OSC 777). Desktop notifications
+  (via `notify-send`) when Damast is not in front or the tab is hidden.
+- Session restore: tabs, splits, directories, tab names, sync and SSH connections come back
+  on the next start. Screen contents are deliberately not saved (they often contain secrets).
 - Runs your default shell in a GPU-rendered window (Wayland and X11)
 - Full colors: 16, 256 and true color, bold, italic, underline, strikethrough
 - Ligatures, wide characters (CJK), emoji, gap-free block elements
@@ -52,11 +61,12 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Ctrl+Shift+E | Split stacked |
 | Alt+Arrow keys | Move between panes |
 | Ctrl+Shift+S | Sync input to all panes of the tab |
-| Ctrl+Shift+P | Theme picker |
+| Ctrl+Shift+P | Command palette (themes via "Theme wählen") |
+| Ctrl+Shift+F | Search (Enter = up, Shift+Enter = down, Esc closes) |
 | Ctrl+Shift+H | SSH manager (Enter = new tab, Ctrl+Enter = side by side, Ctrl+N = new host, Ctrl+E = edit) |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (copies a selected block's output if no text is selected) |
 | Ctrl+Shift+Alt+C | Copy the selected block's command |
-| Ctrl+Shift+Up / Ctrl+Shift+Down | Jump to previous / next command |
+| Ctrl+Shift+Up / Ctrl+Shift+Down | Select previous / next command |
 | Click in the left margin | Select a command block |
 | Right arrow / End | Accept the suggestion |
 | Alt+Right / Ctrl+Right | Accept the next word of the suggestion (without a suggestion: normal function) |
@@ -90,6 +100,7 @@ Changes apply immediately when the file is saved.
 | `highlight` | `true` | Highlight the command line while typing |
 | `autosuggest` | `true` | Suggestions from history |
 | `notify_after` | `10` | Notify when a command ran longer than this (seconds, 0 = off) |
+| `restore_session` | `true` | Restore tabs, splits, directories and SSH connections on start |
 
 Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
 
@@ -124,7 +135,7 @@ chmod 600 ~/.ssh/key
 ## Roadmap
 
 - ~~v0.5 SSH manager based on `~/.ssh/config`~~ done
-- v0.6 Command palette, search, notifications, session restore
+- ~~v0.6 Command palette, search, notifications, session restore~~ done
 - v0.7 Drop-down mode
 
 ## Credits

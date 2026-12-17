@@ -8,6 +8,25 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.6.0
+
+- Befehlspalette (Strg+Shift+P): alle Aktionen mit Tastenkürzel, Themes (über „Theme wählen“),
+  Prompt-Stile, Tabs und SSH-Hosts in einer Liste mit unscharfer Suche („nt“ findet „Neuer Tab“).
+  Die Theme-Auswahl hat kein eigenes Kürzel mehr.
+- Suche (Strg+Shift+F) im ganzen Verlauf des aktiven Bereichs: alle Treffer markiert, Zähler,
+  Enter nach oben, Shift+Enter nach unten, Schalter für Groß-/Kleinschreibung, reguläre Ausdrücke
+  und „nur markierter Befehl“. Markierter Text wird zum Suchtext, Text und Schalter bleiben erhalten.
+- Hinweise an Tabs im Hintergrund: Punkt bei neuer Ausgabe, ✓/✗ wenn ein Befehl fertig ist,
+  oranger Punkt bei Glocke oder Meldung eines Programms (OSC 9 / OSC 777).
+  Desktop-Meldung, wenn Damast nicht im Vordergrund oder der Tab verdeckt ist (höchstens alle 3 s je Bereich),
+  dazu blinkt der Eintrag in der Taskleiste.
+- Sitzung wiederherstellen (restore_session, Standard an): Tabs, Aufteilung, Ordner, Tab-Namen, Sync
+  und SSH-Verbindungen kommen beim nächsten Start zurück. Von Hand getipptes ssh wird in einer Shell
+  neu aufgerufen. Der Bildschirminhalt wird nicht gespeichert.
+- Strg+Shift+↑/↓ markiert jetzt immer den vorherigen/nächsten Befehl, auch wenn alles auf einen
+  Bildschirm passt (vorher passierte dann nichts), und scrollt nur, wenn nötig
+- Ältere Config-Dateien bekommen fehlende Abschnitte automatisch angehängt
+
 ## 0.5.2
 
 - Durchsichtigkeit in feinen Stufen: Auf vielen Systemen wählte iced ein Bildformat mit nur 2 Bit Alpha
