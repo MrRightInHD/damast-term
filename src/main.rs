@@ -33,7 +33,7 @@ use widget::{Highlight, TerminalView};
 const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
 /// Breite der Trennlinie zwischen Bereichen
-const SPLIT_WIDTH: f32 = 4.0;
+const SPLIT_WIDTH: f32 = widget::SPLIT_GAP;
 
 fn main() -> iced::Result {
     // TERM und COLORTERM für die Shell setzen (vor dem Start weiterer Threads)

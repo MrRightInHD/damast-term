@@ -125,7 +125,7 @@ impl Theme {
     }
 
     pub fn separator_color(&self) -> Color {
-        Color { a: self.opacity.max(0.6), ..to_iced(self.separator) }
+        Color { a: self.opacity, ..to_iced(self.separator) }
     }
 
     /// Wandelt eine Terminal-Farbe in eine Bildschirmfarbe um.

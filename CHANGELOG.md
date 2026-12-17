@@ -2,6 +2,11 @@
 
 Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung = letzte Zahl).
 
+## 0.3.1
+
+- Transparenz gleichmäßig: Tab-Leiste und Terminal sind gleich durchsichtig (vorher lagen hinter dem
+  Terminal zwei Farbschichten übereinander, die Tab-Leiste wirkte dadurch durchsichtiger)
+
 ## 0.3.0
 
 - Config-Datei ~/.config/damast/config.toml, wird beim ersten Start mit Kommentaren angelegt

@@ -27,6 +27,9 @@ use crate::shortcuts::{self, Action};
 use crate::terminal::{GridSize, Terminal};
 use crate::theme::{Theme, dim, to_iced};
 
+/// Breite der Trennlinie zwischen Bereichen.
+pub const SPLIT_GAP: f32 = 4.0;
+
 /// Eingebaute Schrift (immer vorhanden, auch für die Oberfläche).
 pub const FONT: Font = Font::with_name("JetBrains Mono");
 
@@ -453,7 +456,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         _style: &renderer::Style,
         layout: Layout<'_>,
         _cursor: Cursor,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
@@ -466,6 +469,22 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         // Standard-Hintergrund mit Deckkraft aus der Config; farbige Zellen bleiben deckend
         let background = to_iced(theme.background);
         fill(renderer, bounds, theme.background_color());
+
+        // Trennlinien zum Nachbarbereich rechts und unten selbst zeichnen.
+        // So liegt überall genau eine Farbschicht und die Transparenz ist gleichmäßig.
+        let right_edge = bounds.x + bounds.width;
+        let bottom_edge = bounds.y + bounds.height;
+        let has_right = right_edge < viewport.x + viewport.width - 1.0;
+        let has_below = bottom_edge < viewport.y + viewport.height - 1.0;
+        if has_right {
+            let extra = if has_below { SPLIT_GAP } else { 0.0 };
+            let strip = Rectangle::new(Point::new(right_edge, bounds.y), Size::new(SPLIT_GAP, bounds.height + extra));
+            fill(renderer, strip, theme.separator_color());
+        }
+        if has_below {
+            let strip = Rectangle::new(Point::new(bounds.x, bottom_edge), Size::new(bounds.width, SPLIT_GAP));
+            fill(renderer, strip, theme.separator_color());
+        }
 
         let term = self.terminal.lock();
         let screen_lines = term.screen_lines();
