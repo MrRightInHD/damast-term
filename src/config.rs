@@ -32,6 +32,11 @@ pub struct Config {
     pub opacity: f32,
     pub blur: bool,
     pub favorites: Vec<String>,
+    pub shell_integration: bool,
+    pub prompt: String,
+    pub highlight: bool,
+    pub autosuggest: bool,
+    pub notify_after: u64,
 }
 
 impl Default for Config {
@@ -49,6 +54,11 @@ impl Default for Config {
             opacity: 1.0,
             blur: false,
             favorites: vec!["damast".to_string()],
+            shell_integration: true,
+            prompt: "none".to_string(),
+            highlight: true,
+            autosuggest: true,
+            notify_after: 10,
         }
     }
 }
@@ -99,11 +109,35 @@ shell = ""
 # Deckkraft des Hintergrunds: 1.0 = deckend, 0.85 = leicht durchsichtig
 opacity = 1.0
 
-# Unschärfe hinter dem Fenster (KDE). Wirkt erst nach einem Neustart von Damast.
+# Unschärfe hinter dem Fenster. Wirkt erst nach einem Neustart von Damast.
+# Hinweis: Auf aktuellem KDE Plasma (Wayland) derzeit ohne Wirkung. KWin bietet nur noch die
+# neue Schnittstelle ext-background-effect-v1 an, die von iced/winit noch nicht unterstützt
+# wird. Siehe README, "Known limitations".
 blur = false
 
 # Favoriten im Theme-Wähler (werden mit dem Stern gesetzt)
 favorites = ["damast"]
+
+# --- Shell-Integration (bash, zsh, fish) ---
+# Lädt beim Start der Shell automatisch ein kleines Skript. Die eigene .bashrc
+# bleibt unverändert. Grundlage für Befehlsblöcke, Highlighting, Vorschläge und
+# Prompt-Stile. Wirkt für neue Tabs und Bereiche.
+shell_integration = true
+
+# Prompt-Stil: "none" (eigener Prompt bleibt), "damast" (Powerline), "minimal",
+# "arrow", "classic", "twoline". Gilt ab dem nächsten Prompt. (bash und zsh)
+prompt = "none"
+
+# Eingabe beim Tippen einfärben (Befehl grün/rot, Optionen, Texte, Pfade)
+highlight = true
+
+# Grauer Vorschlag aus dem Verlauf; Pfeil rechts oder Ende übernimmt,
+# Alt+Pfeil rechts nur das nächste Wort
+autosuggest = true
+
+# Benachrichtigung, wenn ein Befehl länger als so viele Sekunden lief und
+# Damast nicht im Vordergrund ist (0 = aus)
+notify_after = 10
 "##;
 
 pub fn dir() -> PathBuf {
@@ -124,6 +158,17 @@ pub fn ensure_exists() {
     let path = path();
     if !path.exists() {
         let _ = std::fs::write(&path, TEMPLATE);
+    } else if let Ok(text) = std::fs::read_to_string(&path)
+        && !text.contains("shell_integration")
+    {
+        // Config aus einer älteren Version: neuen Abschnitt mit Kommentaren anhängen,
+        // die eigenen Einstellungen bleiben unverändert
+        if let Some(start) = TEMPLATE.find("# --- Shell-Integration") {
+            let mut updated = text.trim_end().to_string();
+            updated.push_str("\n\n");
+            updated.push_str(&TEMPLATE[start..]);
+            let _ = std::fs::write(&path, updated);
+        }
     }
     let example = themes_dir().join("beispiel.toml.txt");
     if !example.exists() {

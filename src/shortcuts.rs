@@ -19,6 +19,11 @@ pub enum Action {
     ToggleSync,
     ThemePicker,
     Copy,
+    /// Befehl des markierten Blocks kopieren
+    CopyCommand,
+    /// Zum vorherigen/nächsten Befehl springen
+    PrevBlock,
+    NextBlock,
     Paste,
     ZoomIn,
     ZoomOut,
@@ -50,6 +55,9 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
                     _ => None,
                 };
             }
+            if ctrl && shift && alt && c == "c" {
+                return Some(Action::CopyCommand);
+            }
             if alt
                 && !ctrl
                 && !shift
@@ -60,6 +68,13 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
             None
         }
         Key::Named(named) => {
+            if ctrl && shift && !alt {
+                match named {
+                    Named::ArrowUp => return Some(Action::PrevBlock),
+                    Named::ArrowDown => return Some(Action::NextBlock),
+                    _ => {}
+                }
+            }
             if ctrl && !shift && !alt {
                 return match named {
                     Named::PageUp => Some(Action::PrevTab),

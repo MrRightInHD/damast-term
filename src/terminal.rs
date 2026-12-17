@@ -2,12 +2,13 @@
 //!
 //! Der VT-Parser und das Zeichenraster kommen von `alacritty_terminal`.
 //! Die PTY-Ausgabe wird in einem eigenen Thread gelesen; Ereignisse
-//! (neue Ausgabe, Titel, Ende der Shell ...) gehen über einen Kanal an die App.
+//! (neue Ausgabe, Titel, Ende der Shell, Befehle ...) gehen über einen Kanal an die App.
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
@@ -20,8 +21,22 @@ use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use futures::channel::mpsc::UnboundedSender;
 
-/// Ereignis aus einer Terminal-Sitzung, mit ID der Sitzung.
-pub type PtyEvent = (u64, Event);
+use crate::blocks;
+use crate::shell::{self, MarkingPty, SharedState, ShellState};
+
+/// Meldungen einer Terminal-Sitzung an die App.
+#[derive(Debug)]
+pub enum Notice {
+    /// Ereignis von alacritty (neue Ausgabe, Titel, Ende ...)
+    Term(Event),
+    /// Ein Befehl wurde gestartet (für den Verlauf)
+    CommandStarted { command: String },
+    /// Ein Befehl ist fertig (für Benachrichtigungen)
+    CommandFinished { command: Option<String>, exit: i32, duration: Duration },
+}
+
+/// Meldung mit ID der Sitzung.
+pub type PtyEvent = (u64, Notice);
 
 /// Größe des Terminals in Zellen und Pixeln.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,7 +85,7 @@ impl EventListener for EventProxy {
         if matches!(event, Event::Wakeup) && self.wakeup_pending.swap(true, Ordering::AcqRel) {
             return;
         }
-        let _ = self.sender.unbounded_send((self.id, event));
+        let _ = self.sender.unbounded_send((self.id, Notice::Term(event)));
     }
 }
 
@@ -82,6 +97,8 @@ pub struct Options {
     pub cursor_blink: bool,
     /// Leer = Standard-Shell
     pub shell: String,
+    /// Shell-Integration laden (Blöcke, Highlighting, Vorschläge, Prompt-Stile)
+    pub integration: bool,
 }
 
 impl Options {
@@ -94,6 +111,13 @@ impl Options {
     }
 }
 
+/// Richtung beim Springen zwischen Befehlen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Jump {
+    Previous,
+    Next,
+}
+
 pub struct Terminal {
     pub id: u64,
     term: Arc<FairMutex<Term<EventProxy>>>,
@@ -101,6 +125,7 @@ pub struct Terminal {
     size: Cell<GridSize>,
     wakeup_pending: Arc<AtomicBool>,
     child_pid: u32,
+    shell: SharedState,
 }
 
 impl Terminal {
@@ -114,16 +139,13 @@ impl Terminal {
     ) -> std::io::Result<Self> {
         let size = GridSize { columns: 80, lines: 24, cell_width: 9.0, cell_height: 18.0 };
 
-        let mut env = std::collections::HashMap::new();
+        let launch = shell::launch(&opts.shell, opts.integration);
+        let mut env = launch.env;
         env.insert("TERM_PROGRAM".to_string(), "damast".to_string());
         env.insert("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string());
 
         let options = tty::Options {
-            // Leer = Standard-Shell des Benutzers ($SHELL bzw. /etc/passwd)
-            shell: {
-                let mut parts = opts.shell.split_whitespace().map(str::to_string);
-                parts.next().map(|program| tty::Shell::new(program, parts.collect()))
-            },
+            shell: launch.shell,
             working_directory: cwd.or_else(|| std::env::var_os("HOME").map(Into::into)),
             drain_on_exit: false,
             env,
@@ -131,18 +153,19 @@ impl Terminal {
         };
 
         let wakeup_pending = Arc::new(AtomicBool::new(false));
-        let proxy = EventProxy { id, sender, wakeup_pending: wakeup_pending.clone() };
+        let proxy = EventProxy { id, sender: sender.clone(), wakeup_pending: wakeup_pending.clone() };
+        let shell_state: SharedState = Arc::new(Mutex::new(ShellState::default()));
 
         let config = opts.term_config();
-        let pty = tty::new(&options, size.into(), id)?;
-        let child_pid = pty.child().id();
+        let pty = MarkingPty::new(tty::new(&options, size.into(), id)?, shell_state.clone(), id, sender)?;
+        let child_pid = pty.child_pid();
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
 
         let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
 
-        Ok(Self { id, term, notifier, size: Cell::new(size), wakeup_pending, child_pid })
+        Ok(Self { id, term, notifier, size: Cell::new(size), wakeup_pending, child_pid, shell: shell_state })
     }
 
     /// Zugriff auf den Bildschirmspeicher (gesperrt, solange die Sperre gehalten wird).
@@ -150,14 +173,14 @@ impl Terminal {
         self.term.lock()
     }
 
+    /// Was über die Shell bekannt ist (Blöcke, Prompt, Namen).
+    pub fn shell(&self) -> MutexGuard<'_, ShellState> {
+        self.shell.lock().unwrap()
+    }
+
     /// Übernimmt geänderte Einstellungen (Verlauf, Cursor) aus der Config.
     pub fn apply_options(&self, opts: &Options) {
         self.term.lock().set_options(opts.term_config());
-    }
-
-    /// Soll der Cursor gerade blinken? (Config oder Wunsch des Programms)
-    pub fn cursor_blinking(&self) -> bool {
-        self.term.lock().cursor_style().blinking
     }
 
     /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.
@@ -165,7 +188,7 @@ impl Terminal {
         self.wakeup_pending.store(false, Ordering::Release);
     }
 
-    /// Aktueller Ordner der Shell (für neue Tabs und Bereiche).
+    /// Aktueller Ordner der Shell (für neue Tabs, Bereiche und den Verlauf).
     pub fn current_dir(&self) -> Option<std::path::PathBuf> {
         std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
     }
@@ -225,6 +248,46 @@ impl Terminal {
 
     pub fn display_offset(&self) -> usize {
         self.term.lock().grid().display_offset()
+    }
+
+    // --- Befehlsblöcke ---------------------------------------------------
+
+    /// Scrollt zum vorherigen/nächsten Befehl. Liefert die Nummer des Prompts.
+    pub fn jump(&self, direction: Jump) -> Option<u64> {
+        let mut term = self.term.lock();
+        let top = -(term.grid().display_offset() as i32);
+        let prompts = blocks::all_prompts(&*term);
+        let target = match direction {
+            Jump::Previous => prompts.iter().rev().find(|(line, _)| *line < top),
+            Jump::Next => prompts.iter().find(|(line, _)| *line > top),
+        };
+        match target {
+            Some(&(line, id)) => {
+                // Zeile des Prompts an den oberen Rand holen
+                let history = term.grid().history_size() as i32;
+                let offset = (-line).clamp(0, history);
+                let delta = offset - term.grid().display_offset() as i32;
+                term.scroll_display(Scroll::Delta(delta));
+                Some(id)
+            }
+            None => {
+                if direction == Jump::Next {
+                    term.scroll_display(Scroll::Bottom);
+                }
+                None
+            }
+        }
+    }
+
+    /// Ausgabe eines Befehls als Text.
+    pub fn block_output(&self, prompt: u64) -> Option<String> {
+        let term = self.term.lock();
+        blocks::output_text(&*term, prompt)
+    }
+
+    /// Befehl eines Blocks als Text.
+    pub fn block_command(&self, prompt: u64) -> Option<String> {
+        self.shell().blocks.get(&prompt).and_then(|b| b.command.clone())
     }
 
     // --- Auswahl -------------------------------------------------------

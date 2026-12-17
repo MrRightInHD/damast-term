@@ -9,7 +9,7 @@ together in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.3). Linux first, other platforms later.
+> Status: early development (v0.4). Linux first, other platforms later.
 
 ## Features
 
@@ -20,6 +20,12 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 - New tabs and panes open in the current directory
 - 29 built-in themes with live preview picker and favorites, custom themes from files
 - Configuration file with live reload, transparency and background blur
+- Shell integration for bash, zsh and fish (loaded automatically, your rc files stay untouched)
+- Command blocks: success/failure stripe, exit code and duration, jump between commands,
+  copy a command's output with one shortcut
+- Syntax highlighting while typing and history suggestions (directory-aware)
+- Five prompt styles including a Powerline prompt, with git branch and exit status
+- Desktop notification when a long-running command finishes in the background
 - Runs your default shell in a GPU-rendered window (Wayland and X11)
 - Full colors: 16, 256 and true color, bold, italic, underline, strikethrough
 - Ligatures, wide characters (CJK), emoji, gap-free block elements
@@ -41,7 +47,12 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Alt+Arrow keys | Move between panes |
 | Ctrl+Shift+S | Sync input to all panes of the tab |
 | Ctrl+Shift+P | Theme picker |
-| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
+| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (copies a selected block's output if no text is selected) |
+| Ctrl+Shift+Alt+C | Copy the selected block's command |
+| Ctrl+Shift+Up / Ctrl+Shift+Down | Jump to previous / next command |
+| Click in the left margin | Select a command block |
+| Right arrow / End | Accept the suggestion |
+| Alt+Right / Ctrl+Right | Accept the next word of the suggestion (without a suggestion: normal function) |
 | Shift+Insert | Paste |
 | Middle click | Paste selection |
 | Shift+PageUp / Shift+PageDown | Scroll one page |
@@ -66,7 +77,12 @@ Changes apply immediately when the file is saved.
 | `cursor_blink` | `false` | Blinking cursor |
 | `shell` | `""` | Shell to start, empty = your default shell |
 | `opacity` | `1.0` | Background opacity (0.2–1.0) |
-| `blur` | `false` | Blur behind the window (KDE, needs restart) |
+| `blur` | `false` | Blur behind the window (needs restart; currently no effect on KDE Plasma Wayland, see Known limitations) |
+| `shell_integration` | `true` | Load the shell integration (bash, zsh, fish) |
+| `prompt` | `"none"` | `none`, `damast`, `minimal`, `arrow`, `classic`, `twoline` |
+| `highlight` | `true` | Highlight the command line while typing |
+| `autosuggest` | `true` | Suggestions from history |
+| `notify_after` | `10` | Notify when a command ran longer than this (seconds, 0 = off) |
 
 Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
 
@@ -80,9 +96,17 @@ cargo run            # start in development mode
 cargo build --release
 ```
 
+## Known limitations
+
+- **Background blur (`blur = true`) has no effect on current KDE Plasma (Wayland).**
+  Recent KWin versions only offer the standardized `ext-background-effect-v1` protocol for
+  blur. The windowing library used by iced (winit 0.30) only knows the older
+  `org_kde_kwin_blur` protocol, and on X11 winit does not support blur at all. Transparency
+  (`opacity`) works. Blur will be enabled once iced/winit support the new protocol, or Damast
+  requests it directly via `ext_background_effect_manager_v1`.
+
 ## Roadmap
 
-- v0.4 Shell integration: command blocks, prompt styles (bash, zsh, fish)
 - v0.5 SSH manager based on `~/.ssh/config`
 - v0.6 Command palette, search, notifications, session restore
 - v0.7 Drop-down mode

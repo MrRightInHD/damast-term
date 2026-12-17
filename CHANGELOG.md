@@ -2,6 +2,46 @@
 
 Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung = letzte Zahl).
 
+## Bekannte Einschränkungen
+
+- Unschärfe (blur) wirkt auf aktuellem KDE Plasma (Wayland) nicht: KWin bietet nur noch
+  ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
+  Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
+
+## 0.4.2
+
+- Nummernblock: Ziffern kommen wieder an (vorher wurde die Taste ohne NumLock-Zustand
+  ausgewertet, aus 8 wurde z. B. Pfeil hoch; nur die 5 funktionierte)
+
+## 0.4.1
+
+- Mehrzeilige Prompts (z. B. twoline): Highlighting und Vorschläge funktionieren jetzt.
+  Die letzte Prompt-Zeile bekommt eine eigene Markierung, weil die Shell beim Tippen nur sie neu zeichnet.
+- Alt+Pfeil rechts übernimmt das nächste Wort des Vorschlags (vorher wechselte es immer den Bereich).
+  Ohne Vorschlag wechselt Alt+Pfeil rechts wie gewohnt in den rechten Bereich.
+- Strg+Pfeil rechts übernimmt ebenfalls das nächste Wort, wenn ein Vorschlag angezeigt wird
+
+## 0.4.0
+
+- Shell-Integration für bash, zsh und fish: wird beim Start automatisch geladen,
+  die eigene .bashrc/.zshrc/config.fish bleibt unverändert (abschaltbar mit shell_integration)
+- Befehlsblöcke: Streifen links grün/rot je nach Erfolg, Plakette mit Exit-Code und Dauer,
+  dünne Linie zwischen Befehlen
+- Strg+Shift+↑/↓ springt zum vorherigen/nächsten Befehl und markiert ihn
+- Klick in den linken Rand markiert einen Block; Strg+Shift+C kopiert dann die Ausgabe,
+  Strg+Shift+Alt+C den Befehl
+- Highlighting beim Tippen: Befehl grün (vorhanden) oder rot (unbekannt), Optionen, Texte,
+  Variablen, Operatoren, Kommentare; vorhandene Pfade unterstrichen. Kennt Aliase und Funktionen.
+- Vorschläge aus dem Verlauf (grau hinter dem Cursor): Pfeil rechts oder Ende übernimmt alles,
+  Alt+Pfeil rechts das nächste Wort. Quellen: bash-/zsh-/fish-Verlauf plus eigener Verlauf mit
+  Ordner (Befehle aus dem aktuellen Ordner haben Vorrang)
+- Fünf Prompt-Stile für bash und zsh: damast (Powerline), minimal, arrow, classic, twoline;
+  mit Git-Zweig und Exit-Code, Wechsel ohne Neustart über "prompt" in der Config
+- Powerline-Pfeile und -Halbkreise werden selbst gezeichnet und füllen die volle Zeilenhöhe
+- Benachrichtigung, wenn ein langer Befehl fertig ist und Damast nicht im Vordergrund ist
+- Ältere config.toml wird automatisch um die neuen Einstellungen ergänzt
+- fish behält eigene Vorschläge und eigenes Highlighting, Damast ergänzt die Blöcke
+
 ## 0.3.3
 
 - Terminalbereich ist jetzt wirklich so durchsichtig wie in der Config eingestellt

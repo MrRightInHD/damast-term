@@ -1,0 +1,17 @@
+# Damast Shell-Integration für zsh (wird automatisch geladen).
+# Damast startet zsh mit ZDOTDIR auf diesen Ordner. Hier wird das ursprüngliche
+# ZDOTDIR wiederhergestellt, damit zsh danach ganz normal die eigene
+# .zprofile/.zshrc/.zlogin lädt.
+
+if [[ -n $DAMAST_ORIG_ZDOTDIR ]]; then
+  ZDOTDIR=$DAMAST_ORIG_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+unset DAMAST_ORIG_ZDOTDIR
+
+[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && source ${ZDOTDIR:-$HOME}/.zshenv
+
+if [[ -o interactive && -n $DAMAST_ZSH && -r $DAMAST_ZSH ]]; then
+  source $DAMAST_ZSH
+fi

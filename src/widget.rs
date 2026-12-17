@@ -21,10 +21,20 @@ use iced::font::{Style as FontStyle, Weight};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::{Border, Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Size};
 
+use std::collections::HashMap;
+
+use alacritty_terminal::event::EventListener;
+use alacritty_terminal::term::Term;
+use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor};
+
 use crate::Message;
+use crate::blocks::{self, Mark};
+use crate::highlight::{self as hl, Class};
+use crate::history::{self, History};
 use crate::input;
+use crate::shell::ShellKind;
 use crate::shortcuts::{self, Action};
-use crate::terminal::{GridSize, Terminal};
+use crate::terminal::{GridSize, Jump, Terminal};
 use crate::theme::{Theme, dim, to_iced};
 
 /// Breite der Trennlinie zwischen Bereichen.
@@ -42,6 +52,10 @@ pub struct Style {
     pub padding: f32,
     /// Blink-Phase: false = blinkender Cursor gerade unsichtbar
     pub blink_on: bool,
+    /// Eingabe einfärben
+    pub highlight_input: bool,
+    /// Vorschläge aus dem Verlauf
+    pub autosuggest: bool,
 }
 
 /// Hervorhebung eines Bereichs, damit immer klar ist, wohin getippt wird.
@@ -62,12 +76,65 @@ pub struct TerminalView<'a> {
     /// Dieser Bereich bekommt die Tastatureingaben
     active: bool,
     highlight: Highlight,
+    history: &'a History,
 }
 
 impl<'a> TerminalView<'a> {
-    pub fn new(terminal: &'a Terminal, theme: &'a Theme, style: Style, active: bool, highlight: Highlight) -> Self {
-        Self { terminal, theme, style, active, highlight }
+    pub fn new(
+        terminal: &'a Terminal,
+        theme: &'a Theme,
+        style: Style,
+        active: bool,
+        highlight: Highlight,
+        history: &'a History,
+    ) -> Self {
+        Self { terminal, theme, style, active, highlight, history }
     }
+}
+
+/// Was an der aktuellen Eingabezeile zu tun ist (Farben und Vorschlag).
+#[derive(Default)]
+struct InputInfo {
+    /// Schlüssel: (Zeile, Spalte) im Raster
+    classes: HashMap<(i32, usize), Class>,
+    suggestion: Option<String>,
+}
+
+/// Ermittelt Highlighting und Vorschlag für die aktuelle Eingabe.
+fn input_info<T: EventListener>(term: &Term<T>, view: &TerminalView<'_>, with_classes: bool) -> InputInfo {
+    let mut info = InputInfo::default();
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return info;
+    }
+    let shell = view.terminal.shell();
+    if !shell.prompt_active || shell.kind == Some(ShellKind::Fish) {
+        return info;
+    }
+    let Some(start) = blocks::input_start(term, shell.current) else { return info };
+    let cells = blocks::input_cells(term, start);
+    let cursor = term.grid().cursor.point;
+    let cwd = view.terminal.current_dir();
+
+    if with_classes && view.style.highlight_input && !cells.is_empty() {
+        let text: Vec<char> = cells.iter().map(|(_, c)| *c).collect();
+        let fallback_path = std::env::var("PATH").unwrap_or_default();
+        let ctx = hl::Context {
+            names: &shell.names,
+            path: shell.path.as_deref().unwrap_or(&fallback_path),
+            cwd: cwd.clone(),
+        };
+        let classes = hl::classify(&text, &ctx);
+        info.classes = cells.iter().map(|(p, _)| (p.line.0, p.column.0)).zip(classes).collect();
+    }
+    drop(shell);
+
+    // Vorschlag nur, wenn der Cursor am Ende der Eingabe steht
+    let at_end = cells.last().is_none_or(|(p, _)| *p < cursor);
+    if view.style.autosuggest && at_end && term.grid().display_offset() == 0 {
+        let typed: String = cells.iter().filter(|(p, _)| *p < cursor).map(|(_, c)| *c).collect();
+        info.suggestion = view.history.suggest(&typed, cwd.as_deref());
+    }
+    info
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -91,6 +158,8 @@ struct State {
     reported_button: Option<u8>,
     last_report_cell: Option<(usize, usize)>,
     scroll_pixels: f32,
+    /// Markierter Befehlsblock (Nummer des Prompts)
+    selected_block: Option<u64>,
 }
 
 impl State {
@@ -183,6 +252,7 @@ impl TerminalView<'_> {
 
     fn handle_key(
         &self,
+        state: &mut State,
         key: &Key,
         text: Option<&str>,
         mods: Modifiers,
@@ -192,13 +262,47 @@ impl TerminalView<'_> {
         let mode = self.terminal.mode();
         let lines = self.terminal.size().lines as i32;
 
+        // Vorschlag übernehmen (vor den Tastenkürzeln, weil Alt+Pfeil rechts sonst den
+        // Bereich wechselt): Pfeil rechts/Ende alles, Alt/Strg+Pfeil rechts ein Wort.
+        // Ohne Vorschlag haben die Tasten ihre normale Funktion.
+        let accept = match key {
+            Key::Named(Named::ArrowRight | Named::End) if mods.is_empty() => Some(false),
+            Key::Named(Named::ArrowRight) if mods == Modifiers::ALT || mods == Modifiers::CTRL => Some(true),
+            _ => None,
+        };
+        if let Some(word_only) = accept {
+            let suggestion = {
+                let term = self.terminal.lock();
+                input_info(&*term, self, false).suggestion
+            };
+            if let Some(suggestion) = suggestion {
+                let text = if word_only { history::next_word(&suggestion) } else { suggestion.as_str() };
+                shell.publish(Message::Input(self.id(), text.as_bytes().to_vec()));
+                return true;
+            }
+        }
+
         // Tastenkürzel von Damast
         if let Some(action) = shortcuts::lookup(key, mods) {
             match action {
                 Action::Copy => {
-                    if let Some(text) = self.terminal.selection_text() {
+                    // Markierter Text hat Vorrang, sonst die Ausgabe des markierten Blocks
+                    let text = self
+                        .terminal
+                        .selection_text()
+                        .or_else(|| state.selected_block.and_then(|id| self.terminal.block_output(id)));
+                    if let Some(text) = text {
                         clipboard.write(ClipboardKind::Standard, text);
                     }
+                }
+                Action::CopyCommand => {
+                    if let Some(text) = state.selected_block.and_then(|id| self.terminal.block_command(id)) {
+                        clipboard.write(ClipboardKind::Standard, text);
+                    }
+                }
+                Action::PrevBlock | Action::NextBlock => {
+                    let direction = if action == Action::PrevBlock { Jump::Previous } else { Jump::Next };
+                    state.selected_block = self.terminal.jump(direction);
                 }
                 Action::Paste => {
                     if let Some(text) = clipboard.read(ClipboardKind::Standard) {
@@ -226,6 +330,7 @@ impl TerminalView<'_> {
         }
 
         if let Some(bytes) = input::encode(key, text, mods, mode) {
+            state.selected_block = None;
             shell.publish(Message::Input(self.id(), bytes));
             return true;
         }
@@ -337,9 +442,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             Event::Keyboard(keyboard::Event::ModifiersChanged(mods)) => {
                 state.modifiers = *mods;
             }
-            Event::Keyboard(keyboard::Event::KeyPressed { key, text, modifiers, .. }) => {
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modified_key, location, text, modifiers, .. }) => {
                 state.modifiers = *modifiers;
-                if self.active && self.handle_key(key, text.as_deref(), *modifiers, clipboard, shell) {
+                // Nummernblock: die Taste mit NumLock-Zustand nehmen ("8" statt Pfeil hoch)
+                let key = if *location == keyboard::Location::Numpad { modified_key } else { key };
+                if self.active && self.handle_key(state, key, text.as_deref(), *modifiers, clipboard, shell) {
                     shell.capture_event();
                     shell.request_redraw();
                 }
@@ -363,6 +470,23 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                             mouse::Button::Right => 2,
                             _ => return,
                         };
+                        // Klick in den linken Rand markiert den Befehlsblock
+                        let in_gutter = over.is_some_and(|p| p.x - bounds.x < self.style.padding.max(6.0));
+                        if in_gutter && *button == mouse::Button::Left && !reporting {
+                            let grid_line = self.terminal.viewport_point(line, 0).line.0;
+                            let block = {
+                                let term = self.terminal.lock();
+                                blocks::prompt_above(&*term, grid_line, 20_000).map(|(_, id)| id)
+                            };
+                            state.selected_block = if state.selected_block == block { None } else { block };
+                            self.terminal.clear_selection();
+                            shell.capture_event();
+                            shell.request_redraw();
+                            return;
+                        }
+                        if *button == mouse::Button::Left {
+                            state.selected_block = None;
+                        }
                         if reporting {
                             self.report_mouse(mode, code, state.modifiers, line, column, true);
                             state.reported_button = Some(code);
@@ -488,7 +612,15 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
 
         let term = self.terminal.lock();
         let screen_lines = term.screen_lines();
+        let columns = term.columns();
         let history = term.grid().history_size();
+        // Eingabe einfärben und Vorschlag (nur im aktiven Bereich ist der Vorschlag sinnvoll)
+        let info = input_info(&*term, self, true);
+        // Block, der oberhalb des sichtbaren Bereichs beginnt
+        let top_line = -(term.grid().display_offset() as i32);
+        let block_above = blocks::prompt_above(&*term, top_line - 1, 2000).map(|(_, id)| id);
+        let mut row_prompt: Vec<Option<u64>> = vec![None; screen_lines];
+        let mut row_end: Vec<usize> = vec![0; screen_lines];
         let content = term.renderable_content();
         let colors = content.colors;
         let offset = content.display_offset;
@@ -526,7 +658,35 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             let x = origin.x + column as f32 * cw;
             let y = origin.y + line as f32 * ch;
 
+            // Prompts für die Befehlsblöcke merken
+            if line < screen_lines {
+                if let Some(Mark::Prompt(id)) = blocks::mark_of(cell)
+                    && row_prompt[line].is_none()
+                {
+                    row_prompt[line] = Some(id);
+                }
+                if cell.c != ' ' && cell.c != '\0' {
+                    row_end[line] = column + width;
+                }
+            }
+
             let mut fg = theme.resolve(cell.fg, colors);
+            // Eingabe einfärben, sofern die Shell nicht selbst färbt
+            let class = info.classes.get(&(indexed.point.line.0, indexed.point.column.0)).copied();
+            if let Some(class) = class
+                && cell.fg == AnsiColor::Named(NamedColor::Foreground)
+            {
+                fg = match class {
+                    Class::Command => theme.ansi[2],
+                    Class::UnknownCommand => theme.ansi[1],
+                    Class::Option => theme.ansi[6],
+                    Class::String => theme.ansi[3],
+                    Class::Operator => theme.accent,
+                    Class::Variable => theme.ansi[5],
+                    Class::Comment => theme.muted,
+                    Class::Plain | Class::Path => fg,
+                };
+            }
             let mut bg = theme.resolve(cell.bg, colors);
             if flags.intersects(Flags::DIM) {
                 fg = dim(fg, bg);
@@ -559,9 +719,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 flush_bg(renderer, &mut bg_run);
             }
 
-            // Unterstreichen / Durchstreichen
+            // Unterstreichen / Durchstreichen (vorhandene Pfade werden unterstrichen)
             let thickness = (ch / 16.0).round().max(1.0);
-            if flags.intersects(Flags::ALL_UNDERLINES) {
+            if flags.intersects(Flags::ALL_UNDERLINES) || class == Some(Class::Path) {
                 let rect =
                     Rectangle::new(Point::new(x, y + ch - thickness * 2.0), Size::new(cw * width as f32, thickness));
                 decorations.push((rect, fg));
@@ -595,6 +755,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 continue;
             }
 
+            if let Some(rects) = powerline(c, Rectangle::new(Point::new(x, y), Size::new(cw, ch))) {
+                text_run.flush(&mut glyphs);
+                for rect in rects {
+                    decorations.push((rect, fg));
+                }
+                continue;
+            }
+
             if let Some(rects) = block_element(c, Rectangle::new(Point::new(x, y), Size::new(cw, ch))) {
                 text_run.flush(&mut glyphs);
                 for (rect, alpha) in rects {
@@ -623,6 +791,120 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         }
         flush_bg(renderer, &mut bg_run);
         text_run.flush(&mut glyphs);
+
+        // --- Befehlsblöcke: Streifen links, Plakette mit Exit-Code und Dauer ---
+        let cursor_row = point_to_viewport(offset, cursor.point).map(|p| p.line).filter(|l| *l < screen_lines);
+        let mut segments: Vec<(u64, usize, usize, bool)> = Vec::new(); // Prompt, von, bis, beginnt hier
+        let mut current = block_above.map(|id| (id, 0usize, false));
+        for (row, prompt) in row_prompt.iter().enumerate() {
+            if let Some(id) = *prompt
+                && current.map(|(c, _, _)| c) != Some(id)
+            {
+                if let Some((c, start, starts)) = current
+                    && row > start
+                {
+                    segments.push((c, start, row - 1, starts));
+                }
+                current = Some((id, row, true));
+            }
+        }
+        if let Some((c, start, starts)) = current {
+            // Letzter Block endet bei der letzten beschriebenen Zeile bzw. beim Cursor
+            let last_content = (start..screen_lines).rev().find(|&r| row_end[r] > 0).unwrap_or(start);
+            let end = cursor_row.map_or(last_content, |r| r.max(last_content)).max(start);
+            segments.push((c, start, end, starts));
+        }
+        let block_info: HashMap<u64, (Option<i32>, Option<std::time::Duration>, bool)> = {
+            let shell = self.terminal.shell();
+            segments
+                .iter()
+                .filter_map(|(id, ..)| shell.blocks.get(id).map(|b| (*id, (b.exit, b.duration, b.is_running()))))
+                .collect()
+        };
+        let mut badges: Vec<(String, Point, Color)> = Vec::new();
+        for &(id, start, end, starts_here) in &segments {
+            let Some(&(exit, duration, running)) = block_info.get(&id) else { continue };
+            let color = match exit {
+                _ if running => to_iced(theme.accent),
+                Some(0) => to_iced(theme.ansi[2]),
+                Some(_) => to_iced(theme.ansi[1]),
+                None => continue,
+            };
+            let selected = state.selected_block == Some(id);
+            let top = origin.y + start as f32 * ch;
+            let height = (end - start + 1) as f32 * ch;
+            if selected {
+                let tint = Rectangle::new(Point::new(bounds.x, top), Size::new(bounds.width, height));
+                fill(renderer, tint, Color { a: 0.10, ..to_iced(theme.accent) });
+            }
+            // Dünne Linie über jedem neuen Befehl
+            if starts_here && start > 0 {
+                let line = Rectangle::new(Point::new(origin.x, top - 1.0), Size::new(columns as f32 * cw, 1.0));
+                fill(renderer, line, Color { a: 0.7, ..to_iced(theme.separator) });
+            }
+            let stripe_width = if selected { 4.0 } else { 3.0 };
+            let stripe_x = bounds.x + ((self.style.padding - stripe_width) / 2.0).max(1.0);
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle::new(
+                        Point::new(stripe_x, top + 2.0),
+                        Size::new(stripe_width, (height - 4.0).max(2.0)),
+                    ),
+                    border: Border { radius: (stripe_width / 2.0).into(), ..Default::default() },
+                    ..Default::default()
+                },
+                Color { a: if selected { 1.0 } else { 0.85 }, ..color },
+            );
+            // Plakette am Prompt: "✓ 0,4 s" oder "✗ 1 · 12 s"
+            if starts_here && let (Some(exit), Some(duration)) = (exit, duration) {
+                let label = if exit == 0 {
+                    format!("✓ {}", format_duration(duration))
+                } else {
+                    format!("✗ {exit} · {}", format_duration(duration))
+                };
+                let needed = label.chars().count() + 3;
+                if row_end[start] + needed < columns {
+                    let right = origin.x + columns as f32 * cw;
+                    badges.push((label, Point::new(right, top), Color { a: 0.9, ..color }));
+                }
+            }
+        }
+
+        // Grauer Vorschlag hinter dem Cursor
+        if let Some(suggestion) = &info.suggestion
+            && offset == 0
+            && let Some(row) = cursor_row
+        {
+            let column = cursor.point.column.0;
+            let room = columns.saturating_sub(column);
+            let text: String = suggestion.chars().take(room).collect();
+            let x = origin.x + column as f32 * cw;
+            let y = origin.y + row as f32 * ch;
+            let mut chars = text.chars();
+            if let Some(first) = chars.next() {
+                // Erstes Zeichen liegt unter dem Block-Cursor: dann in Hintergrundfarbe
+                let first_color = if block_cursor { to_iced(theme.background) } else { to_iced(theme.muted) };
+                glyphs.push(Glyph {
+                    text: first.to_string(),
+                    x,
+                    y,
+                    fg: first_color,
+                    font: self.style.font,
+                    centered: false,
+                });
+                let rest: String = chars.collect();
+                if !rest.is_empty() {
+                    glyphs.push(Glyph {
+                        text: rest,
+                        x: x + cw,
+                        y,
+                        fg: to_iced(theme.muted),
+                        font: self.style.font,
+                        centered: false,
+                    });
+                }
+            }
+        }
 
         // Cursor: Balken/Unterstrich wie vom Programm gewünscht,
         // nur ein Rahmen, wenn der Bereich oder das Fenster nicht aktiv ist
@@ -683,6 +965,25 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             );
         }
         drop(term);
+
+        for (label, position, color) in badges {
+            renderer.fill_text(
+                text::Text {
+                    content: label,
+                    bounds: Size::new(f32::INFINITY, ch),
+                    size: Pixels((m.font_size * 0.85).round()),
+                    line_height: text::LineHeight::Absolute(Pixels(ch)),
+                    font: FONT,
+                    align_x: text::Alignment::Right,
+                    align_y: Vertical::Top,
+                    shaping: text::Shaping::Advanced,
+                    wrapping: text::Wrapping::None,
+                },
+                position,
+                color,
+                bounds,
+            );
+        }
 
         // Über dem Text: Scroll-Anzeige, Abdunkeln inaktiver Bereiche, Rahmen
         renderer.with_layer(bounds, |renderer| {
@@ -836,4 +1137,61 @@ fn block_element(c: char, cell: Rectangle) -> Option<Vec<(Rectangle, f32)>> {
         0x259f => quads(false, true, true, true),
         _ => return None,
     })
+}
+
+/// Dauer kurz und deutsch: "350 ms", "1,5 s", "12 s", "3 min 5 s", "1 h 2 min".
+fn format_duration(duration: std::time::Duration) -> String {
+    let secs = duration.as_secs_f64();
+    if secs < 1.0 {
+        format!("{} ms", duration.as_millis())
+    } else if secs < 10.0 {
+        format!("{:.1} s", secs).replace('.', ",")
+    } else if secs < 60.0 {
+        format!("{} s", secs.round() as u64)
+    } else if secs < 3600.0 {
+        let s = secs as u64;
+        format!("{} min {} s", s / 60, s % 60)
+    } else {
+        let s = secs as u64;
+        format!("{} h {} min", s / 3600, (s % 3600) / 60)
+    }
+}
+
+/// Powerline-Zeichen (Pfeile und Halbkreise) selbst zeichnen, damit sie die
+/// volle Zeilenhöhe füllen und lückenlos an die Nachbarfarbe anschließen.
+fn powerline(c: char, cell: Rectangle) -> Option<Vec<Rectangle>> {
+    let (x, y, w, h) = (cell.x, cell.y, cell.width, cell.height);
+    let rows = h.round().max(1.0) as usize;
+    let row_height = h / rows as f32;
+    let mut rects = Vec::with_capacity(rows);
+    // Abstand vom Rand je Pixelzeile (0 = ganz außen, 1 = Spitze in der Mitte)
+    let tip = |i: usize| 1.0 - ((i as f32 + 0.5) / rows as f32 * 2.0 - 1.0).abs();
+    let round = |i: usize| {
+        let t = (i as f32 + 0.5) / rows as f32 * 2.0 - 1.0;
+        (1.0 - t * t).max(0.0).sqrt()
+    };
+    let thin = (w / 7.0).max(1.0);
+    for i in 0..rows {
+        let ry = y + i as f32 * row_height;
+        let rect = match c {
+            // Gefüllter Pfeil nach rechts / Halbkreis rechts
+            '\u{e0b0}' => Rectangle::new(Point::new(x, ry), Size::new(w * tip(i), row_height)),
+            '\u{e0b4}' => Rectangle::new(Point::new(x, ry), Size::new(w * round(i), row_height)),
+            // Gefüllter Pfeil nach links / Halbkreis links
+            '\u{e0b2}' => {
+                let width = w * tip(i);
+                Rectangle::new(Point::new(x + w - width, ry), Size::new(width, row_height))
+            }
+            '\u{e0b6}' => {
+                let width = w * round(i);
+                Rectangle::new(Point::new(x + w - width, ry), Size::new(width, row_height))
+            }
+            // Dünne Pfeile
+            '\u{e0b1}' => Rectangle::new(Point::new(x + (w - thin) * tip(i), ry), Size::new(thin, row_height)),
+            '\u{e0b3}' => Rectangle::new(Point::new(x + (w - thin) * (1.0 - tip(i)), ry), Size::new(thin, row_height)),
+            _ => return None,
+        };
+        rects.push(rect);
+    }
+    Some(rects)
 }

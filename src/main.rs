@@ -1,8 +1,12 @@
 //! Damast – ein Terminal, das das Beste aus vielen Terminals vereint.
 
+mod blocks;
 mod config;
+mod highlight;
+mod history;
 mod input;
 mod picker;
+mod shell;
 mod shortcuts;
 mod tabbar;
 mod terminal;
@@ -24,9 +28,10 @@ use iced::widget::{column, container, stack, text};
 use iced::{Background, Color, Element, Font, Length, Size, Subscription, Task, event, keyboard, mouse, window};
 
 use config::Config;
+use history::History;
 use picker::Picker;
 use shortcuts::Action;
-use terminal::{PtyEvent, Terminal};
+use terminal::{Notice, PtyEvent, Terminal};
 use theme::{Theme, to_iced};
 use widget::{Highlight, TerminalView};
 
@@ -45,6 +50,7 @@ fn main() -> iced::Result {
     alacritty_terminal::tty::setup_env();
 
     config::ensure_exists();
+    shell::install_scripts();
     let (config, error) = match config::load() {
         Ok(config) => (config, None),
         Err(err) => (Config::default(), Some(err)),
@@ -80,8 +86,9 @@ fn main() -> iced::Result {
 pub enum Message {
     /// Der Ereigniskanal steht bereit, jetzt kann die erste Shell starten.
     PtyReady(UnboundedSender<PtyEvent>),
-    /// Ereignis aus einer Shell (ID der Sitzung, Ereignis)
-    Pty(u64, Arc<TermEvent>),
+    /// Meldung aus einer Shell (ID der Sitzung, Meldung)
+    Pty(u64, Arc<Notice>),
+    WindowFocus(bool),
     /// Tastatureingabe für eine Sitzung (geht bei Sync an alle Bereiche im Tab)
     Input(u64, Vec<u8>),
     Paste(u64, String),
@@ -149,6 +156,8 @@ struct App {
     font: Font,
     font_size: f32,
     blink_on: bool,
+    history: History,
+    window_focused: bool,
 
     hovered_tab: Option<usize>,
     dragging_tab: Option<usize>,
@@ -182,6 +191,8 @@ impl App {
             themes: Vec::new(),
             theme: Theme::default(),
             blink_on: true,
+            history: History::load(&shell::state_dir()),
+            window_focused: true,
             hovered_tab: None,
             dragging_tab: None,
             renaming: None,
@@ -191,6 +202,7 @@ impl App {
         app.reload_themes();
         let id = app.config.theme.clone();
         app.show_theme(&id);
+        shell::write_prompt_style(&app.config.prompt);
         app
     }
 
@@ -206,6 +218,7 @@ impl App {
             },
             cursor_blink: self.config.cursor_blink,
             shell: self.config.shell.clone(),
+            integration: self.config.shell_integration,
         }
     }
 
@@ -255,6 +268,7 @@ impl App {
                     self.font_size = new.font_size;
                 }
                 self.config = new;
+                shell::write_prompt_style(&self.config.prompt);
                 let options = self.terminal_options();
                 for terminal in self.terminals.values() {
                     terminal.apply_options(&options);
@@ -425,7 +439,8 @@ impl App {
                     self.new_tab();
                 }
             }
-            Message::Pty(id, event) => return self.handle_pty_event(id, &event),
+            Message::Pty(id, notice) => return self.handle_notice(id, &notice),
+            Message::WindowFocus(focused) => self.window_focused = focused,
             Message::Input(id, bytes) => {
                 self.blink_on = true;
                 for target in self.input_targets(id) {
@@ -611,9 +626,29 @@ impl App {
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
             Action::ZoomReset => self.font_size = self.config.font_size,
             // Werden direkt im Terminal-Widget erledigt
-            Action::Copy | Action::Paste => {}
+            Action::Copy | Action::Paste | Action::CopyCommand | Action::PrevBlock | Action::NextBlock => {}
         }
         Task::none()
+    }
+
+    fn handle_notice(&mut self, id: u64, notice: &Notice) -> Task<Message> {
+        match notice {
+            Notice::Term(event) => self.handle_pty_event(id, event),
+            Notice::CommandStarted { command } => {
+                let dir = self.terminals.get(&id).and_then(Terminal::current_dir);
+                self.history.add(command, dir.as_deref());
+                Task::none()
+            }
+            Notice::CommandFinished { command, exit, duration } => {
+                // Neu installierte Programme sollen sofort grün erscheinen
+                highlight::refresh_executables();
+                let limit = self.config.notify_after;
+                if limit > 0 && duration.as_secs() >= limit && !self.window_focused {
+                    notify(command.as_deref().unwrap_or("Befehl"), *exit, *duration);
+                }
+                Task::none()
+            }
+        }
     }
 
     fn handle_pty_event(&mut self, id: u64, event: &TermEvent) -> Task<Message> {
@@ -687,13 +722,15 @@ impl App {
             line_height: self.config.line_height,
             padding: self.config.padding,
             blink_on: self.blink_on || !self.config.cursor_blink,
+            highlight_input: self.config.highlight && self.config.shell_integration,
+            autosuggest: self.config.autosuggest && self.config.shell_integration,
         };
 
         let grid = PaneGrid::new(&tab.panes, |pane, id, _maximized| {
             let content: Element<'_, Message> = match self.terminals.get(id) {
                 Some(terminal) => {
                     let active = pane == tab.focus && keyboard_free;
-                    TerminalView::new(terminal, &self.theme, style, active, highlight).into()
+                    TerminalView::new(terminal, &self.theme, style, active, highlight, &self.history).into()
                 }
                 None => container(text("")).into(),
             };
@@ -761,6 +798,8 @@ impl App {
 fn global_event(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::MouseReleased),
+        iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),
+        iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(false)),
         iced::Event::Keyboard(keyboard::Event::KeyPressed {
             key: keyboard::Key::Named(keyboard::key::Named::Escape),
             ..
@@ -807,4 +846,21 @@ fn clean_title(title: &str) -> String {
         .collect();
     let shortened: String = cleaned.trim().chars().take(80).collect();
     if shortened.is_empty() { "Shell".to_string() } else { shortened }
+}
+
+/// Desktop-Benachrichtigung über notify-send (KDE, GNOME ...), falls vorhanden.
+fn notify(command: &str, exit: i32, duration: Duration) {
+    let short: String = command.chars().take(60).collect();
+    let secs = duration.as_secs();
+    let time = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
+    let (title, icon) = if exit == 0 {
+        (format!("✓ Fertig nach {time}"), "dialog-information")
+    } else {
+        (format!("✗ Fehler {exit} nach {time}"), "dialog-error")
+    };
+    let _ = std::process::Command::new("notify-send")
+        .args(["--app-name=Damast", "--icon", icon, &title, &short])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
