@@ -8,6 +8,38 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.7.2
+
+- Drop-down war nach dem Wieder-Einblenden leer (keine Schrift): iced baute beim Schließen des letzten
+  Fensters seinen Grafikteil ab und neu auf, unter Wayland/Vulkan ohne Schrift. Damast behält ihn jetzt
+  (angepasste Kopie von iced_winit unter patches/).
+- Drop-down auf dem Hauptbildschirm: Größe und Position kommen von KDE (kscreen-doctor), weil ein
+  Fenster unter Wayland seinen Bildschirm nicht erfährt. Vorher wurde mit 1920 × 1080 an Position 0,0
+  gerechnet – bei mehreren Bildschirmen landete das Drop-down zu klein in einer Ecke.
+
+## 0.7.1
+
+- Drop-down: `--toggle` blendet ein offenes Drop-down immer aus. Vorher wollte Damast es nach vorn holen,
+  wenn es nicht den Fokus hatte; das verweigert KWin unter Wayland, das Drop-down blieb dann stehen.
+- DAMAST_DEBUG=1 schreibt Fensterereignisse, Bildschirmgröße, Zellgröße und Terminalgröße mit
+  (zur Fehlersuche, z. B. bei mehreren Bildschirmen)
+
+## 0.7.0
+
+- Drop-down-Modus: `damast --dropdown` startet eine eigene Instanz mit eigenen Tabs und eigener Sitzung,
+  `damast --toggle` blendet sie ein und aus (und startet sie bei Bedarf). Ausgeblendet laufen die
+  Shells weiter. Ein zweites `--dropdown` startet keine zweite Instanz.
+- Größe über dropdown_height / dropdown_width (Anteil am Bildschirm), optional ausblenden beim
+  Wegklicken (dropdown_hide_on_blur)
+- Palette: „Drop-down in KDE einrichten“ legt Starter und KWin-Regel an (oben, ohne Rahmen, immer oben,
+  nicht in Taskleiste/Alt+Tab; kwinrulesrc wird vorher gesichert) und öffnet die Kurzbefehle.
+  „Drop-down beim Anmelden starten“ schaltet den Autostart um. In einer Distrobox wird über
+  distrobox-enter gestartet.
+- Palette im normalen Fenster: „Drop-down öffnen“, im Drop-down: „Drop-down beenden“
+- Palette, Theme-Auswahl und SSH-Fenster passen sich an kleine Fenster an (Liste bzw. Formular scrollt)
+- Hinweisleiste unter den Tabs (z. B. nach der Einrichtung), Klick schließt sie
+- `damast --help`
+
 ## 0.6.0
 
 - Befehlspalette (Strg+Shift+P): alle Aktionen mit Tastenkürzel, Themes (über „Theme wählen“),

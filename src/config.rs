@@ -38,6 +38,9 @@ pub struct Config {
     pub autosuggest: bool,
     pub notify_after: u64,
     pub restore_session: bool,
+    pub dropdown_height: f32,
+    pub dropdown_width: f32,
+    pub dropdown_hide_on_blur: bool,
 }
 
 impl Default for Config {
@@ -61,6 +64,9 @@ impl Default for Config {
             autosuggest: true,
             notify_after: 10,
             restore_session: true,
+            dropdown_height: 0.45,
+            dropdown_width: 1.0,
+            dropdown_hide_on_blur: false,
         }
     }
 }
@@ -73,6 +79,8 @@ impl Config {
         self.padding = self.padding.clamp(0.0, 48.0);
         self.scrollback = self.scrollback.min(200_000);
         self.opacity = self.opacity.clamp(0.0, 1.0);
+        self.dropdown_height = self.dropdown_height.clamp(0.1, 1.0);
+        self.dropdown_width = self.dropdown_width.clamp(0.2, 1.0);
         if self.font_family.trim().is_empty() {
             self.font_family = Config::default().font_family;
         }
@@ -145,6 +153,15 @@ notify_after = 10
 # Beim Start Tabs, Aufteilung, Ordner, Tab-Namen und Sync wiederherstellen,
 # SSH-Verbindungen werden neu aufgebaut. Der Bildschirminhalt wird nicht gespeichert.
 restore_session = true
+
+# --- Drop-down ---
+# Drop-down-Terminal: "damast --toggle" blendet es ein und aus (Taste vergibt KDE,
+# einrichten über die Befehlspalette: "Drop-down in KDE einrichten").
+# Größe als Anteil am Bildschirm: 0.45 = 45 % der Höhe, 1.0 = ganze Breite
+dropdown_height = 0.45
+dropdown_width = 1.0
+# Ausblenden, sobald ein anderes Fenster angeklickt wird
+dropdown_hide_on_blur = false
 "##;
 
 pub fn dir() -> PathBuf {
@@ -170,7 +187,8 @@ pub fn ensure_exists() {
         // die eigenen Einstellungen bleiben unverändert
         let sections = [
             ("shell_integration", "# --- Shell-Integration", "# --- Sitzung"),
-            ("restore_session", "# --- Sitzung", ""),
+            ("restore_session", "# --- Sitzung", "# --- Drop-down"),
+            ("dropdown_height", "# --- Drop-down", ""),
         ];
         let mut updated = text.trim_end().to_string();
         for (key, start, end) in sections {

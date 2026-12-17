@@ -49,6 +49,9 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 - Copy/paste, bracketed paste, mouse reporting for TUI apps (vim, htop, btop ...)
 - Zoom with Ctrl+Shift+Plus/Minus/0 or Ctrl+mouse wheel
 
+- Drop-down mode (like Yakuake/Guake): a separate instance that slides in at the top of the
+  screen with one key and keeps running in the background while hidden
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -101,8 +104,34 @@ Changes apply immediately when the file is saved.
 | `autosuggest` | `true` | Suggestions from history |
 | `notify_after` | `10` | Notify when a command ran longer than this (seconds, 0 = off) |
 | `restore_session` | `true` | Restore tabs, splits, directories and SSH connections on start |
+| `dropdown_height` | `0.45` | Drop-down height as a share of the screen (0.1–1.0) |
+| `dropdown_width` | `1.0` | Drop-down width as a share of the screen (0.2–1.0) |
+| `dropdown_hide_on_blur` | `false` | Hide the drop-down when another window is clicked |
 
 Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
+
+## Drop-down mode
+
+`damast --toggle` shows or hides the drop-down terminal and starts it if needed.
+It is a separate instance with its own tabs and its own saved session.
+
+On Wayland an application may neither grab a global key nor place its own window,
+so KDE does both:
+
+1. Open the command palette (Ctrl+Shift+P) and run **"Drop-down in KDE einrichten"**.
+   This creates a launcher "Damast Drop-down" (runs `damast --toggle`) and a KWin window rule
+   (top of the screen, no border, always on top, not in the taskbar or Alt+Tab).
+   `~/.config/kwinrulesrc` is backed up to `kwinrulesrc.damast-backup` first.
+2. In System Settings → Keyboard → Shortcuts: "Add New" → "Application" → "Damast Drop-down",
+   then assign a key, e.g. F12.
+3. Optional: **"Drop-down beim Anmelden starten"** in the palette, so it is ready right after login.
+
+Size and behavior: `dropdown_height`, `dropdown_width`, `dropdown_hide_on_blur` in the config.
+If you change the size, run the setup again so the window rule matches.
+The drop-down opens on the primary screen (as reported by `kscreen-doctor`).
+Inside a Distrobox the launcher uses `distrobox-enter`, so KDE can start the binary built in the box.
+The launcher points to the binary you ran the setup from: for daily use, run the setup from a
+release build (`cargo build --release`, then `target/release/damast`).
 
 ## Building
 
@@ -136,7 +165,7 @@ chmod 600 ~/.ssh/key
 
 - ~~v0.5 SSH manager based on `~/.ssh/config`~~ done
 - ~~v0.6 Command palette, search, notifications, session restore~~ done
-- v0.7 Drop-down mode
+- ~~v0.7 Drop-down mode~~ done
 
 ## Credits
 

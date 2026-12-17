@@ -206,6 +206,7 @@ fn metrics(state: &State, style: &Style) -> Metrics {
     let cell_width = (paragraph.min_bounds().width / 100.0).max(1.0);
     let cell_height = (font_size * line_height).round().max(1.0);
     let m = Metrics { font, font_size, line_height, cell_width, cell_height };
+    crate::debug_log!("Zellgröße {cell_width:.2} x {cell_height:.2} bei Schrift {font_size} ({:?})", font);
     state.metrics.set(Some(m));
     m
 }

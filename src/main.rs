@@ -2,6 +2,7 @@
 
 mod blocks;
 mod config;
+mod dropdown;
 mod highlight;
 mod history;
 mod input;
@@ -40,18 +41,59 @@ use terminal::{Notice, PtyEvent, Terminal};
 use theme::{Theme, to_iced};
 use widget::{Highlight, TerminalView};
 
+/// Diagnose-Ausgaben auf stderr, wenn DAMAST_DEBUG gesetzt ist.
+pub fn debug_enabled() -> bool {
+    static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var_os("DAMAST_DEBUG").is_some())
+}
+
+#[macro_export]
+macro_rules! debug_log {
+    ($($arg:tt)*) => {
+        if $crate::debug_enabled() {
+            eprintln!("damast: {}", format!($($arg)*));
+        }
+    };
+}
+
 const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
 /// Breite der Trennlinie zwischen Bereichen
 const SPLIT_WIDTH: f32 = widget::SPLIT_GAP;
 
 fn main() -> iced::Result {
-    // TERM und COLORTERM für die Shell setzen (vor dem Start weiterer Threads)
-    if std::env::args().any(|a| a == "--version" || a == "-V") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if has("--version") || has("-V") {
         println!("Damast {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if has("--help") || has("-h") {
+        println!(
+            "Damast {}\n\n  damast               normales Fenster\n  damast --dropdown    Drop-down-Instanz starten\n  \
+             damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
+             Drop-down unsichtbar starten (Autostart)",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    // Drop-down steuern: läuft es schon, bekommt es den Befehl, sonst wird es gestartet
+    if has("--toggle") {
+        if !dropdown::send("toggle")
+            && let Err(err) = dropdown::spawn_instance(false)
+        {
+            eprintln!("damast: Drop-down konnte nicht gestartet werden: {err}");
+        }
+        return Ok(());
+    }
+    let mode = if has("--dropdown") { dropdown::Mode::Dropdown } else { dropdown::Mode::Normal };
+    let hidden = mode == dropdown::Mode::Dropdown && has("--hidden");
+    if mode == dropdown::Mode::Dropdown && dropdown::send(if hidden { "noop" } else { "show" }) {
+        // Läuft bereits
+        return Ok(());
+    }
 
+    // TERM und COLORTERM für die Shell setzen (vor dem Start weiterer Threads)
     alacritty_terminal::tty::setup_env();
 
     config::ensure_exists();
@@ -60,31 +102,30 @@ fn main() -> iced::Result {
         Ok(config) => (config, None),
         Err(err) => (Config::default(), Some(err)),
     };
-    let blur = config.blur;
+    // Unter Wayland erfährt das Fenster nicht, wie groß der Bildschirm ist: KDE fragen
+    let screen = if mode == dropdown::Mode::Dropdown { dropdown::primary_screen() } else { None };
+    debug_log!("Hauptbildschirm laut KDE: {screen:?}");
 
-    iced::application(move || App::new(config.clone(), error.clone()), App::update, App::view)
-        .title(App::title)
-        .subscription(App::subscription)
-        .theme(|_: &App| iced::Theme::Dark)
-        .style(|_: &App, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: Color::WHITE })
-        .font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
-        .font(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice())
-        .font(include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf").as_slice())
-        .font(include_bytes!("../assets/fonts/JetBrainsMono-BoldItalic.ttf").as_slice())
-        .default_font(widget::FONT)
-        .window(window::Settings {
-            size: Size::new(1000.0, 650.0),
-            min_size: Some(Size::new(360.0, 200.0)),
-            transparent: true,
-            blur,
-            #[cfg(target_os = "linux")]
-            platform_specific: window::settings::PlatformSpecific {
-                application_id: "damast".to_string(),
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .run()
+    iced::daemon(
+        move || {
+            let mut app = App::new(config.clone(), error.clone(), mode);
+            app.screen = screen;
+            let task = if hidden { Task::none() } else { app.open_window() };
+            (app, task)
+        },
+        App::update,
+        App::view,
+    )
+    .title(App::title)
+    .subscription(App::subscription)
+    .theme(|_: &App, _| Some(iced::Theme::Dark))
+    .style(|_: &App, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: Color::WHITE })
+    .font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
+    .font(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice())
+    .font(include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf").as_slice())
+    .font(include_bytes!("../assets/fonts/JetBrainsMono-BoldItalic.ttf").as_slice())
+    .default_font(widget::FONT)
+    .run()
 }
 
 #[derive(Debug, Clone)]
@@ -133,6 +174,13 @@ pub enum Message {
         up: bool,
     },
     SearchClose,
+    // Fenster und Drop-down
+    WindowOpened(window::Id),
+    WindowClosed(window::Id),
+    MonitorSize(Option<Size>),
+    /// Befehl über den Steuerkanal (damast --toggle)
+    Remote(String),
+    DismissBanner,
     // SSH-Fenster
     SshFilter(String),
     SshMove(i32),
@@ -224,6 +272,17 @@ struct App {
     /// Letzte Desktop-Meldung je Sitzung (gegen Meldungsfluten)
     last_notified: HashMap<u64, std::time::Instant>,
     error: Option<String>,
+
+    mode: dropdown::Mode,
+    /// Offenes Fenster (im Drop-down-Modus auch keins)
+    window: Option<window::Id>,
+    opened_at: std::time::Instant,
+    /// Größe des Bildschirms, auf dem das Fenster liegt
+    monitor: Option<Size>,
+    /// Hinweis unter der Tab-Leiste (z. B. nach der KDE-Einrichtung)
+    banner: Option<String>,
+    /// Hauptbildschirm laut KDE (für das Drop-down)
+    screen: Option<dropdown::Screen>,
 }
 
 /// Schriftnamen müssen für die ganze Laufzeit gültig sein.
@@ -235,7 +294,7 @@ fn font_for(family: &str) -> Font {
 }
 
 impl App {
-    fn new(config: Config, error: Option<String>) -> Self {
+    fn new(config: Config, error: Option<String>, mode: dropdown::Mode) -> Self {
         let mut app = Self {
             sender: None,
             terminals: HashMap::new(),
@@ -268,6 +327,12 @@ impl App {
             session_text: String::new(),
             pending_input: HashMap::new(),
             error: None,
+            mode,
+            window: None,
+            opened_at: std::time::Instant::now(),
+            monitor: None,
+            banner: None,
+            screen: None,
         };
         app.reload_themes();
         let id = app.config.theme.clone();
@@ -379,6 +444,59 @@ impl App {
         iced::widget::operation::focus(picker::FILTER_INPUT).chain(self.picker_preview())
     }
 
+    // --- Fenster -------------------------------------------------------------
+
+    fn is_dropdown(&self) -> bool {
+        self.mode == dropdown::Mode::Dropdown
+    }
+
+    /// Größe des Drop-downs aus der Config (Anteil am Bildschirm).
+    fn dropdown_size(&self) -> Size {
+        let monitor =
+            self.screen.map(|s| Size::new(s.width, s.height)).or(self.monitor).unwrap_or(Size::new(1920.0, 1080.0));
+        Size::new(
+            (monitor.width * self.config.dropdown_width).round(),
+            (monitor.height * self.config.dropdown_height).round(),
+        )
+    }
+
+    fn open_window(&mut self) -> Task<Message> {
+        let dropdown = self.is_dropdown();
+        let settings = window::Settings {
+            size: if dropdown { self.dropdown_size() } else { Size::new(1000.0, 650.0) },
+            min_size: Some(Size::new(360.0, 200.0)),
+            transparent: true,
+            blur: self.config.blur,
+            decorations: !dropdown,
+            #[cfg(target_os = "linux")]
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: if dropdown { dropdown::APP_ID } else { "damast" }.to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        debug_log!("Fenster öffnen: {:?}, Drop-down: {dropdown}", settings.size);
+        let (id, open) = window::open(settings);
+        self.window = Some(id);
+        self.opened_at = std::time::Instant::now();
+        open.map(Message::WindowOpened)
+    }
+
+    /// Drop-down ein- oder ausblenden. Offen, aber im Hintergrund: nach vorn holen.
+    fn toggle_window(&mut self, show_only: bool) -> Task<Message> {
+        match self.window {
+            None => self.open_window(),
+            // Immer ausblenden: unter Wayland darf sich ein Fenster nicht selbst nach vorn holen,
+            // ein Drop-down ohne Fokus würde sonst "kleben"
+            Some(id) if !show_only => window::close(id),
+            Some(id) => window::gain_focus(id),
+        }
+    }
+
+    fn session_file(&self) -> &'static str {
+        if self.is_dropdown() { "session-dropdown.json" } else { "session.json" }
+    }
+
     // --- Befehlspalette -----------------------------------------------------
 
     fn palette_entries(&self) -> Vec<palette::Entry> {
@@ -428,6 +546,24 @@ impl App {
                 Command::Tab(index),
             ));
         }
+        if self.is_dropdown() {
+            entries.push(Entry::new("Drop-down beenden", "", "dropdown quit exit quake", Command::DropdownQuit));
+        } else {
+            entries.push(Entry::new("Drop-down öffnen", "", "dropdown quake yakuake guake", Command::DropdownOpen));
+        }
+        entries.push(Entry::new(
+            "Drop-down in KDE einrichten (Taste, Position)",
+            "",
+            "dropdown kde setup shortcut kwin quake",
+            Command::DropdownSetup,
+        ));
+        let autostart = if dropdown::autostart_enabled() { "an" } else { "aus" };
+        entries.push(Entry::new(
+            "Drop-down beim Anmelden starten",
+            autostart,
+            "dropdown autostart login boot",
+            Command::DropdownAutostart,
+        ));
         for host in ssh::load_hosts() {
             let address = host.address();
             entries.push(Entry::new(format!("SSH: {}", host.alias), address, "ssh connect", Command::Ssh(host.alias)));
@@ -472,6 +608,40 @@ impl App {
             }
             Command::Tab(index) => {
                 self.select_tab(index);
+                Task::none()
+            }
+            Command::DropdownOpen => {
+                if !dropdown::send("show")
+                    && let Err(err) = dropdown::spawn_instance(false)
+                {
+                    self.banner = Some(format!("Drop-down konnte nicht gestartet werden: {err}"));
+                }
+                Task::none()
+            }
+            Command::DropdownQuit => iced::exit(),
+            Command::DropdownSetup => {
+                if let Some(screen) = dropdown::primary_screen() {
+                    self.screen = Some(screen);
+                }
+                // Oben mittig auf dem Hauptbildschirm (Position im Gesamtbild aller Bildschirme)
+                let size = self.dropdown_size();
+                let (sx, sy, sw) = match self.screen {
+                    Some(s) => (s.x, s.y, s.width),
+                    None => (0, 0, self.monitor.map(|m| m.width).unwrap_or(1920.0)),
+                };
+                let x = sx + ((sw - size.width) / 2.0).max(0.0) as i32;
+                self.banner = Some(match dropdown::setup_kde((x, sy), (size.width as u32, size.height as u32)) {
+                    Ok(message) => message,
+                    Err(err) => format!("Einrichtung fehlgeschlagen: {err}"),
+                });
+                Task::none()
+            }
+            Command::DropdownAutostart => {
+                self.banner = Some(match dropdown::toggle_autostart() {
+                    Ok(true) => "Drop-down startet ab jetzt beim Anmelden unsichtbar im Hintergrund.".into(),
+                    Ok(false) => "Drop-down startet nicht mehr beim Anmelden.".into(),
+                    Err(err) => err,
+                });
                 Task::none()
             }
             Command::Ssh(alias) => {
@@ -586,7 +756,7 @@ impl App {
             return;
         }
         let session = self.capture_session();
-        if let Some(text) = session::save(&shell::state_dir(), &session, &self.session_text) {
+        if let Some(text) = session::save(&shell::state_dir(), self.session_file(), &session, &self.session_text) {
             self.session_text = text;
         }
     }
@@ -701,7 +871,7 @@ impl App {
         }
     }
 
-    fn title(&self) -> String {
+    fn title(&self, _window: window::Id) -> String {
         match self.tabs.get(self.active) {
             Some(tab) => format!("{} – Damast", self.tab_label(tab)),
             None => "Damast".to_string(),
@@ -884,6 +1054,10 @@ impl App {
         self.tabs.remove(index);
         self.renaming = None;
         if self.tabs.is_empty() {
+            // Drop-down bleibt im Hintergrund bereit, beim nächsten Einblenden gibt es einen neuen Tab
+            if self.is_dropdown() {
+                return self.window.map(window::close).unwrap_or_else(Task::none);
+            }
             return iced::exit();
         }
         if self.active > index || self.active >= self.tabs.len() {
@@ -970,7 +1144,7 @@ impl App {
                 self.sender = Some(sender);
                 if self.tabs.is_empty()
                     && self.config.restore_session
-                    && let Some(saved) = session::load(&shell::state_dir())
+                    && let Some(saved) = session::load(&shell::state_dir(), self.session_file())
                 {
                     self.restore_session(saved);
                 }
@@ -979,7 +1153,57 @@ impl App {
                 }
             }
             Message::Pty(id, notice) => return self.handle_notice(id, &notice),
-            Message::WindowFocus(focused) => self.window_focused = focused,
+            Message::WindowFocus(focused) => {
+                self.window_focused = focused;
+                let settled = self.opened_at.elapsed() > Duration::from_millis(700);
+                if !focused
+                    && self.is_dropdown()
+                    && self.config.dropdown_hide_on_blur
+                    && settled
+                    && let Some(id) = self.window
+                {
+                    return window::close(id);
+                }
+            }
+            Message::WindowOpened(id) => {
+                if self.tabs.is_empty() && self.sender.is_some() {
+                    self.new_tab();
+                }
+                return Task::batch([window::monitor_size(id).map(Message::MonitorSize), window::gain_focus(id)]);
+            }
+            Message::WindowClosed(id) => {
+                if self.window == Some(id) {
+                    self.window = None;
+                    self.window_focused = false;
+                    if !self.is_dropdown() {
+                        return iced::exit();
+                    }
+                }
+            }
+            Message::MonitorSize(size) => {
+                debug_log!("Bildschirmgröße laut Fenster: {size:?}");
+                if let Some(size) = size {
+                    self.monitor = Some(size);
+                }
+                if self.is_dropdown()
+                    && let Some(id) = self.window
+                {
+                    let target = self.dropdown_size();
+                    let monitor = self.monitor.unwrap_or(target);
+                    let x = ((monitor.width - target.width) / 2.0).max(0.0);
+                    // Position wirkt nur unter X11; unter Wayland setzt sie die KWin-Regel
+                    return Task::batch([window::resize(id, target), window::move_to(id, iced::Point::new(x, 0.0))]);
+                }
+            }
+            Message::Remote(command) => {
+                debug_log!("Steuerbefehl: {command}");
+                match command.as_str() {
+                    "toggle" => return self.toggle_window(false),
+                    "show" => return self.toggle_window(true),
+                    _ => {}
+                }
+            }
+            Message::DismissBanner => self.banner = None,
             Message::Input(id, bytes) => {
                 self.blink_on = true;
                 self.last_notified.remove(&id);
@@ -1492,7 +1716,7 @@ impl App {
 
     // --- Ansicht -----------------------------------------------------------
 
-    fn view(&self) -> Element<'_, Message> {
+    fn view(&self, _window: window::Id) -> Element<'_, Message> {
         let Some(tab) = self.tabs.get(self.active) else {
             let message = self.error.clone().unwrap_or_default();
             let bg = self.theme.background_color();
@@ -1592,6 +1816,32 @@ impl App {
                     }),
             );
         }
+        if let Some(banner) = &self.banner {
+            let accent = to_iced(self.theme.accent);
+            let fg = to_iced(self.theme.foreground);
+            let bg = self.theme.chrome_color();
+            main = main.push(
+                iced::widget::mouse_area(
+                    container(
+                        iced::widget::row![
+                            text(banner.clone()).font(widget::FONT).size(12).color(fg).width(Length::Fill),
+                            text("×").font(widget::FONT).size(15).color(fg),
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Alignment::Center),
+                    )
+                    .padding([5, 10])
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(bg)),
+                        border: iced::Border { color: accent, width: 1.0, radius: 0.0.into() },
+                        ..Default::default()
+                    }),
+                )
+                .on_press(Message::DismissBanner)
+                .interaction(mouse::Interaction::Pointer),
+            );
+        }
         let mut main = main.push(body);
         if let Some(search) = &self.search {
             main = main.push(search::view(search, &self.theme));
@@ -1618,7 +1868,11 @@ impl App {
             Subscription::run(pty_events),
             event::listen_with(global_event),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::CheckConfig),
+            window::close_events().map(Message::WindowClosed),
         ];
+        if self.is_dropdown() {
+            subscriptions.push(Subscription::run(dropdown::listen));
+        }
         if self.picker.is_some() {
             subscriptions.push(event::listen_with(picker_keys));
         }
@@ -1641,6 +1895,11 @@ impl App {
 }
 
 fn global_event(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    if let iced::Event::Window(window_event) = &event
+        && !matches!(window_event, window::Event::RedrawRequested(_))
+    {
+        debug_log!("Fensterereignis: {window_event:?}");
+    }
     match event {
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::MouseReleased),
         iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),

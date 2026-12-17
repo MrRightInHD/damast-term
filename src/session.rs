@@ -65,33 +65,33 @@ impl Node {
     }
 }
 
-pub fn path(state_dir: &Path) -> PathBuf {
-    state_dir.join("session.json")
+pub fn path(state_dir: &Path, file: &str) -> PathBuf {
+    state_dir.join(file)
 }
 
-pub fn load(state_dir: &Path) -> Option<Session> {
-    let text = std::fs::read_to_string(path(state_dir)).ok()?;
+pub fn load(state_dir: &Path, file: &str) -> Option<Session> {
+    let text = std::fs::read_to_string(path(state_dir, file)).ok()?;
     let session: Session = serde_json::from_str(&text).ok()?;
     (!session.tabs.is_empty()).then_some(session)
 }
 
 /// Schreibt die Sitzung, wenn sie sich geändert hat. Gibt den geschriebenen Text zurück.
-pub fn save(state_dir: &Path, session: &Session, last: &str) -> Option<String> {
+pub fn save(state_dir: &Path, file: &str, session: &Session, last: &str) -> Option<String> {
     let text = serde_json::to_string_pretty(session).ok()?;
     if text == last {
         return None;
     }
     let _ = std::fs::create_dir_all(state_dir);
     // Erst in eine Hilfsdatei, dann umbenennen: nie eine halbe Datei
-    let tmp = state_dir.join("session.json.tmp");
+    let tmp = state_dir.join(format!("{file}.tmp"));
     std::fs::write(&tmp, &text).ok()?;
-    std::fs::rename(&tmp, path(state_dir)).ok()?;
+    std::fs::rename(&tmp, path(state_dir, file)).ok()?;
     Some(text)
 }
 
 #[cfg(test)]
-pub fn remove(state_dir: &Path) {
-    let _ = std::fs::remove_file(path(state_dir));
+pub fn remove(state_dir: &Path, file: &str) {
+    let _ = std::fs::remove_file(path(state_dir, file));
 }
 
 #[cfg(test)]
@@ -122,12 +122,12 @@ mod tests {
             ],
         };
         let dir = std::env::temp_dir().join(format!("damast-session-test-{}", std::process::id()));
-        let written = save(&dir, &session, "").expect("geschrieben");
-        assert!(save(&dir, &session, &written).is_none(), "unverändert wird nicht neu geschrieben");
-        assert_eq!(load(&dir), Some(session.clone()));
+        let written = save(&dir, "s.json", &session, "").expect("geschrieben");
+        assert!(save(&dir, "s.json", &session, &written).is_none(), "unverändert wird nicht neu geschrieben");
+        assert_eq!(load(&dir, "s.json"), Some(session.clone()));
         assert_eq!(session.tabs[0].layout.panes().len(), 2);
-        remove(&dir);
-        assert_eq!(load(&dir), None);
+        remove(&dir, "s.json");
+        assert_eq!(load(&dir, "s.json"), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

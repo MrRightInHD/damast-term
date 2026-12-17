@@ -23,6 +23,10 @@ pub enum Command {
     Prompt(&'static str),
     Ssh(String),
     Tab(usize),
+    DropdownOpen,
+    DropdownQuit,
+    DropdownSetup,
+    DropdownAutostart,
 }
 
 #[derive(Debug, Clone)]
@@ -186,8 +190,12 @@ pub fn view<'a>(palette: &'a Palette, ui: &'a Theme) -> Element<'a, Message> {
         list = list.push(container(text("Nichts gefunden").font(FONT).size(13).color(muted)).padding(10));
     }
 
-    let content = column![header, filter, scrollable(list).id(LIST).height(ROW_HEIGHT * VISIBLE_ROWS)].spacing(12);
-    let panel = container(content).padding(16).width(560).style(sshpanel::panel_style(ui));
+    let content = column![header, filter, scrollable(list).id(LIST).height(Length::Fill)].spacing(12);
+    let panel = container(content)
+        .padding(16)
+        .width(560)
+        .max_height(ROW_HEIGHT * VISIBLE_ROWS + 110.0)
+        .style(sshpanel::panel_style(ui));
     sshpanel::overlay(panel.into(), Message::PaletteClose)
 }
 

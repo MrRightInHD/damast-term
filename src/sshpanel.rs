@@ -209,10 +209,15 @@ pub fn overlay<'a>(content: Element<'a, Message>, on_outside: Message) -> Elemen
     // Klick neben das Fenster schließt, Klicks im Fenster nicht
     // Normaler Zeiger im Fenster, sonst schlägt der Text-Zeiger des Terminals darunter durch
     let content = mouse_area(content).on_press(Message::Noop).interaction(mouse::Interaction::Idle);
-    mouse_area(container(content).center(Length::Fill).style(|_| container::Style {
-        background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
-        ..Default::default()
-    }))
+    mouse_area(
+        container(content)
+            .center(Length::Fill)
+            .padding(iced::Padding { top: 44.0, right: 12.0, bottom: 12.0, left: 12.0 })
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+                ..Default::default()
+            }),
+    )
     .on_press(on_outside)
     .interaction(mouse::Interaction::Idle)
     .into()
@@ -373,9 +378,10 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     .spacing(8);
 
     let panel_view =
-        container(column![header, search, scrollable(list).id(LIST).height(LIST_HEIGHT), buttons].spacing(12))
+        container(column![header, search, scrollable(list).id(LIST).height(Length::Fill), buttons].spacing(12))
             .padding(16)
             .width(520)
+            .max_height(LIST_HEIGHT + 160.0)
             .style(panel_style(ui));
 
     overlay(panel_view.into(), Message::SshClose)
@@ -522,6 +528,8 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         .push(small_button("Speichern", Message::SshSave, ui, true));
     content = content.push(buttons);
 
-    let panel = container(content).padding(16).width(480).style(panel_style(ui));
+    // Im niedrigen Drop-down lässt sich das Formular scrollen
+    let panel =
+        container(scrollable(content).height(Length::Shrink).spacing(10)).padding(16).width(480).style(panel_style(ui));
     overlay(panel.into(), Message::SshCancelForm)
 }

@@ -304,6 +304,7 @@ impl Terminal {
         if size == self.size.get() || size.columns == 0 || size.lines == 0 {
             return;
         }
+        crate::debug_log!("Sitzung {}: {} x {} Zeichen", self.id, size.columns, size.lines);
         self.size.set(size);
         let mut notifier = Notifier(self.notifier.0.clone());
         notifier.on_resize(size.into());

@@ -143,23 +143,31 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
         rows = rows.push(container(text("Kein Theme gefunden").font(FONT).size(13).color(muted)).padding(10));
     }
 
-    let list_view = scrollable(rows).id(LIST).height(LIST_HEIGHT);
+    // Füllt den Platz bis zur Höchsthöhe, passt sich in kleinen Fenstern (Drop-down) an
+    let list_view = scrollable(rows).id(LIST).height(Length::Fill);
 
-    let panel = container(column![header, filter, list_view].spacing(12)).padding(16).width(440).style(move |_| {
-        container::Style {
+    let panel = container(column![header, filter, list_view].spacing(12))
+        .padding(16)
+        .width(440)
+        .max_height(LIST_HEIGHT + 110.0)
+        .style(move |_| container::Style {
             background: Some(Background::Color(panel_bg)),
             border: Border { color: separator, width: 1.0, radius: 8.0.into() },
             ..Default::default()
-        }
-    });
+        });
 
     // Klick neben das Fenster bricht ab, Klicks im Fenster nicht
     // Normaler Zeiger im Fenster, sonst schlägt der Text-Zeiger des Terminals darunter durch
     let panel = mouse_area(panel).on_press(Message::Noop).interaction(mouse::Interaction::Idle);
-    mouse_area(container(panel).center(Length::Fill).style(|_| container::Style {
-        background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
-        ..Default::default()
-    }))
+    mouse_area(
+        container(panel)
+            .center(Length::Fill)
+            .padding(iced::Padding { top: 44.0, right: 12.0, bottom: 12.0, left: 12.0 })
+            .style(|_| container::Style {
+                background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+                ..Default::default()
+            }),
+    )
     .on_press(Message::PickerCancel)
     .interaction(mouse::Interaction::Idle)
     .into()
