@@ -8,6 +8,8 @@ mod input;
 mod picker;
 mod shell;
 mod shortcuts;
+mod ssh;
+mod sshpanel;
 mod tabbar;
 mod terminal;
 mod theme;
@@ -109,10 +111,33 @@ pub enum Message {
     PickerMove(i32),
     PickerFilter(String),
     PickerSelect(usize),
+    PickerHover(usize, bool),
     PickerConfirm,
     PickerCancel,
     ToggleFavorite(String),
     Noop,
+    // SSH-Fenster
+    SshFilter(String),
+    SshMove(i32),
+    SshSelect(usize),
+    SshHover(usize, bool),
+    SshConnect {
+        split: bool,
+    },
+    SshToggleFavorite(String),
+    SshNew,
+    SshEdit,
+    SshClose,
+    SshForm(sshpanel::Field, String),
+    SshKey(String),
+    SshColor(Option<String>),
+    SshSave,
+    SshDelete,
+    SshCancelForm,
+    /// Tab / Shift+Tab im Formular
+    SshFocus {
+        back: bool,
+    },
 }
 
 struct Tab {
@@ -163,6 +188,10 @@ struct App {
     dragging_tab: Option<usize>,
     renaming: Option<(usize, String)>,
     picker: Option<Picker>,
+    ssh_panel: Option<sshpanel::Panel>,
+    ssh_meta: ssh::Meta,
+    /// Sitzungen, in denen gerade ssh läuft: Sitzung -> Host
+    ssh_active: HashMap<u64, String>,
     error: Option<String>,
 }
 
@@ -197,6 +226,9 @@ impl App {
             dragging_tab: None,
             renaming: None,
             picker: None,
+            ssh_panel: None,
+            ssh_meta: ssh::load_meta(&shell::state_dir()),
+            ssh_active: HashMap::new(),
             error: None,
         };
         app.reload_themes();
@@ -301,7 +333,7 @@ impl App {
     fn open_picker(&mut self) -> Task<Message> {
         let original = self.theme.id.clone();
         self.renaming = None;
-        self.picker = Some(Picker { filter: String::new(), selected: 0, original: original.clone() });
+        self.picker = Some(Picker { filter: String::new(), selected: 0, original: original.clone(), hovered: None });
         let selected = self.picker_entries().iter().position(|t| t.id == original).unwrap_or(0);
         if let Some(picker) = &mut self.picker {
             picker.selected = selected;
@@ -315,7 +347,36 @@ impl App {
         if let Some(name) = &tab.name {
             return name.clone();
         }
-        tab.focused_terminal().and_then(|id| self.titles.get(&id)).cloned().unwrap_or_else(|| "Shell".to_string())
+        let focused = tab.focused_terminal();
+        // Bei SSH heißt der Tab wie der Host
+        if let Some(host) = focused.and_then(|id| self.ssh_active.get(&id)) {
+            return host.clone();
+        }
+        focused.and_then(|id| self.titles.get(&id)).cloned().unwrap_or_else(|| "Shell".to_string())
+    }
+
+    /// SSH-Host einer Sitzung mit seiner Farbe (Akzentfarbe, wenn keine gewählt).
+    fn ssh_info(&self, id: u64) -> Option<(String, Color)> {
+        let host = self.ssh_active.get(&id)?;
+        let name = self.ssh_meta.hosts.get(host).and_then(|m| m.color.as_deref());
+        let color = sshpanel::color_of(name, &self.theme).unwrap_or_else(|| to_iced(self.theme.accent));
+        Some((host.clone(), color))
+    }
+
+    /// Prüft jede Sekunde, in welchen Bereichen ssh läuft (auch selbst getippt).
+    fn detect_ssh(&mut self) {
+        for (id, terminal) in &self.terminals {
+            match ssh::foreground_target(terminal.child_pid()) {
+                Some(host) => {
+                    if self.ssh_active.get(id) != Some(&host) {
+                        self.ssh_active.insert(*id, host);
+                    }
+                }
+                None => {
+                    self.ssh_active.remove(id);
+                }
+            }
+        }
     }
 
     fn title(&self) -> String {
@@ -331,11 +392,11 @@ impl App {
         self.terminals.get(&id)?.current_dir()
     }
 
-    fn spawn(&mut self, cwd: Option<PathBuf>) -> Option<u64> {
+    fn spawn_command(&mut self, cwd: Option<PathBuf>, command: Option<(String, Vec<String>)>) -> Option<u64> {
         let sender = self.sender.clone()?;
         let id = self.next_id;
         self.next_id += 1;
-        match Terminal::new(id, sender, cwd, &self.terminal_options()) {
+        match Terminal::new(id, sender, cwd, &self.terminal_options(), command) {
             Ok(terminal) => {
                 self.terminals.insert(id, terminal);
                 Some(id)
@@ -348,21 +409,114 @@ impl App {
     }
 
     fn new_tab(&mut self) {
+        self.new_tab_with(None);
+    }
+
+    fn new_tab_with(&mut self, command: Option<(String, Vec<String>)>) -> Option<u64> {
         let cwd = self.active_dir();
-        if let Some(id) = self.spawn(cwd) {
+        let id = self.spawn_command(cwd, command)?;
+        {
             let (panes, focus) = pane_grid::State::new(id);
             self.tabs.push(Tab { panes, focus, name: None, sync: false });
             self.active = self.tabs.len() - 1;
         }
+        Some(id)
     }
 
     fn split(&mut self, axis: Axis) {
+        self.split_with(axis, None);
+    }
+
+    fn split_with(&mut self, axis: Axis, command: Option<(String, Vec<String>)>) -> Option<u64> {
         let cwd = self.active_dir();
-        let Some(id) = self.spawn(cwd) else { return };
-        let tab = &mut self.tabs[self.active];
+        let id = self.spawn_command(cwd, command)?;
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            self.terminals.remove(&id);
+            return None;
+        };
         if let Some((pane, _)) = tab.panes.split(axis, tab.focus, id) {
             tab.focus = pane;
         }
+        Some(id)
+    }
+
+    // --- SSH-Fenster ---------------------------------------------------------
+
+    fn open_ssh(&mut self) -> Task<Message> {
+        self.renaming = None;
+        self.picker = None;
+        self.ssh_panel = Some(sshpanel::Panel::open());
+        iced::widget::operation::focus(sshpanel::SEARCH_INPUT)
+    }
+
+    fn ssh_scroll(&self) -> Task<Message> {
+        let Some(panel) = &self.ssh_panel else { return Task::none() };
+        iced::widget::operation::scroll_to(
+            sshpanel::LIST,
+            AbsoluteOffset { x: None, y: Some(panel.scroll_offset(&self.ssh_meta)) },
+        )
+    }
+
+    fn ssh_connect(&mut self, split: bool) -> Task<Message> {
+        let Some(alias) =
+            self.ssh_panel.as_ref().and_then(|p| p.selected_host(&self.ssh_meta)).map(|h| h.alias.clone())
+        else {
+            return Task::none();
+        };
+        self.ssh_panel = None;
+        self.ssh_meta.hosts.entry(alias.clone()).or_default().last_used = Some(ssh::now());
+        ssh::save_meta(&shell::state_dir(), &self.ssh_meta);
+        let command = Some(ssh::connect_command(&alias));
+        let id = if split && !self.tabs.is_empty() {
+            self.split_with(Axis::Vertical, command)
+        } else {
+            self.new_tab_with(command)
+        };
+        if let Some(id) = id {
+            self.ssh_active.insert(id, alias);
+        }
+        Task::none()
+    }
+
+    fn ssh_save(&mut self) {
+        let Some(panel) = &mut self.ssh_panel else { return };
+        let Some(form) = &mut panel.form else { return };
+        let host = match form.validate(&panel.hosts) {
+            Ok(host) => host,
+            Err(err) => {
+                form.error = Some(err);
+                return;
+            }
+        };
+        let original = form.original.clone();
+        let group = (!form.group.trim().is_empty()).then(|| form.group.trim().to_string());
+        let color = form.color.clone();
+
+        // Verbindungsdaten nur für Hosts schreiben, die Damast verwaltet
+        if host.editable {
+            match &original {
+                Some(name) => {
+                    if let Some(existing) = panel.hosts.iter_mut().find(|h| &h.alias == name) {
+                        *existing = host.clone();
+                    }
+                }
+                None => panel.hosts.push(host.clone()),
+            }
+            if let Err(err) = ssh::save_damast_hosts(&panel.hosts) {
+                form.error = Some(err);
+                return;
+            }
+        }
+        // Zusatzangaben, beim Umbenennen mitnehmen
+        let mut meta = original.as_ref().and_then(|o| self.ssh_meta.hosts.remove(o)).unwrap_or_default();
+        meta.group = group;
+        meta.color = color;
+        self.ssh_meta.hosts.insert(host.alias.clone(), meta);
+        ssh::save_meta(&shell::state_dir(), &self.ssh_meta);
+
+        panel.form = None;
+        panel.hosts = ssh::load_hosts();
+        panel.selected = panel.ordered(&self.ssh_meta).iter().position(|(_, h)| h.alias == host.alias).unwrap_or(0);
     }
 
     /// Schließt den Bereich einer Sitzung; leere Tabs verschwinden,
@@ -518,8 +672,142 @@ impl App {
                 if self.picker.is_some() {
                     return self.update(Message::PickerCancel);
                 }
+                if let Some(panel) = &mut self.ssh_panel {
+                    if panel.form.is_some() {
+                        panel.form = None;
+                        return iced::widget::operation::focus(sshpanel::SEARCH_INPUT);
+                    }
+                    self.ssh_panel = None;
+                }
             }
-            Message::CheckConfig => self.check_config(),
+            Message::CheckConfig => {
+                self.check_config();
+                self.detect_ssh();
+            }
+            Message::SshFilter(value) => {
+                if let Some(panel) = &mut self.ssh_panel {
+                    panel.filter = value;
+                    panel.selected = 0;
+                }
+                return self.ssh_scroll();
+            }
+            Message::SshMove(delta) => {
+                if let Some(panel) = &self.ssh_panel {
+                    let count = panel.ordered(&self.ssh_meta).len() as i32;
+                    if count > 0 {
+                        let selected = (panel.selected as i32 + delta).clamp(0, count - 1) as usize;
+                        if let Some(panel) = &mut self.ssh_panel {
+                            panel.selected = selected;
+                        }
+                    }
+                }
+                return self.ssh_scroll();
+            }
+            Message::SshHover(index, inside) => {
+                if let Some(panel) = &mut self.ssh_panel {
+                    if inside {
+                        panel.hovered = Some(index);
+                    } else if panel.hovered == Some(index) {
+                        panel.hovered = None;
+                    }
+                }
+            }
+            Message::PickerHover(index, inside) => {
+                if let Some(picker) = &mut self.picker {
+                    if inside {
+                        picker.hovered = Some(index);
+                    } else if picker.hovered == Some(index) {
+                        picker.hovered = None;
+                    }
+                }
+            }
+            Message::SshSelect(index) => {
+                if let Some(panel) = &mut self.ssh_panel {
+                    panel.selected = index;
+                }
+            }
+            Message::SshConnect { split } => return self.ssh_connect(split),
+            Message::SshToggleFavorite(alias) => {
+                let entry = self.ssh_meta.hosts.entry(alias).or_default();
+                entry.favorite = !entry.favorite;
+                ssh::save_meta(&shell::state_dir(), &self.ssh_meta);
+            }
+            Message::SshNew | Message::SshEdit => {
+                if let Some(panel) = &self.ssh_panel {
+                    let host = if matches!(message, Message::SshEdit) {
+                        match panel.selected_host(&self.ssh_meta) {
+                            Some(h) => Some(h.clone()),
+                            None => return Task::none(),
+                        }
+                    } else {
+                        None
+                    };
+                    let form = panel.form_for(host.as_ref(), &self.ssh_meta);
+                    if let Some(panel) = &mut self.ssh_panel {
+                        panel.form = Some(form);
+                    }
+                    return iced::widget::operation::focus(sshpanel::FORM_FIRST);
+                }
+            }
+            Message::SshClose => self.ssh_panel = None,
+            Message::SshForm(field, value) => {
+                if let Some(form) = self.ssh_panel.as_mut().and_then(|p| p.form.as_mut()) {
+                    let target = match field {
+                        sshpanel::Field::Alias => &mut form.alias,
+                        sshpanel::Field::HostName => &mut form.hostname,
+                        sshpanel::Field::User => &mut form.user,
+                        sshpanel::Field::Port => &mut form.port,
+                        sshpanel::Field::Group => &mut form.group,
+                    };
+                    *target = value;
+                    form.error = None;
+                }
+            }
+            Message::SshKey(label) => {
+                if let Some(form) = self.ssh_panel.as_mut().and_then(|p| p.form.as_mut()) {
+                    form.identity = if label.starts_with("Keiner") {
+                        None
+                    } else {
+                        Some(label.trim_end_matches(" (PuTTY)").to_string())
+                    };
+                }
+            }
+            Message::SshColor(color) => {
+                if let Some(form) = self.ssh_panel.as_mut().and_then(|p| p.form.as_mut()) {
+                    form.color = color;
+                }
+            }
+            Message::SshSave => self.ssh_save(),
+            Message::SshDelete => {
+                if let Some(panel) = &mut self.ssh_panel
+                    && let Some(original) = panel.form.as_ref().and_then(|f| f.original.clone())
+                {
+                    panel.hosts.retain(|h| h.alias != original);
+                    if let Err(err) = ssh::save_damast_hosts(&panel.hosts) {
+                        if let Some(form) = &mut panel.form {
+                            form.error = Some(err);
+                        }
+                        return Task::none();
+                    }
+                    self.ssh_meta.hosts.remove(&original);
+                    ssh::save_meta(&shell::state_dir(), &self.ssh_meta);
+                    panel.form = None;
+                    panel.hosts = ssh::load_hosts();
+                    panel.selected = 0;
+                }
+            }
+            Message::SshFocus { back } => {
+                return if back {
+                    iced::widget::operation::focus_previous()
+                } else {
+                    iced::widget::operation::focus_next()
+                };
+            }
+            Message::SshCancelForm => {
+                if let Some(panel) = &mut self.ssh_panel {
+                    panel.form = None;
+                }
+            }
             Message::BlinkTick => self.blink_on = !self.blink_on,
             Message::PickerMove(delta) => {
                 let count = self.picker_entries().len();
@@ -622,6 +910,7 @@ impl App {
                 }
             }
             Action::ThemePicker => return self.open_picker(),
+            Action::SshManager => return self.open_ssh(),
             Action::ZoomIn => self.font_size = (self.font_size + 1.0).min(MAX_FONT_SIZE),
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
             Action::ZoomReset => self.font_size = self.config.font_size,
@@ -700,7 +989,15 @@ impl App {
 
         let bar = tabbar::view(
             tabbar::BarState {
-                tabs: self.tabs.iter().map(|t| tabbar::TabInfo { label: self.tab_label(t), sync: t.sync }).collect(),
+                tabs: self
+                    .tabs
+                    .iter()
+                    .map(|t| tabbar::TabInfo {
+                        label: self.tab_label(t),
+                        sync: t.sync,
+                        ssh: t.focused_terminal().and_then(|id| self.ssh_info(id)).map(|(_, color)| color),
+                    })
+                    .collect(),
                 active: self.active,
                 hovered: self.hovered_tab,
                 renaming: self.renaming.as_ref().map(|(i, v)| (*i, v.as_str())),
@@ -715,7 +1012,7 @@ impl App {
         } else {
             Highlight::None
         };
-        let keyboard_free = self.renaming.is_none() && self.picker.is_none();
+        let keyboard_free = self.renaming.is_none() && self.picker.is_none() && self.ssh_panel.is_none();
         let style = widget::Style {
             font: self.font,
             font_size: self.font_size,
@@ -730,7 +1027,9 @@ impl App {
             let content: Element<'_, Message> = match self.terminals.get(id) {
                 Some(terminal) => {
                     let active = pane == tab.focus && keyboard_free;
-                    TerminalView::new(terminal, &self.theme, style, active, highlight, &self.history).into()
+                    TerminalView::new(terminal, &self.theme, style, active, highlight, &self.history)
+                        .ssh(self.ssh_info(*id))
+                        .into()
                 }
                 None => container(text("")).into(),
             };
@@ -769,6 +1068,9 @@ impl App {
         }
         let main = main.push(body);
 
+        if let Some(panel) = &self.ssh_panel {
+            return stack![main, sshpanel::view(panel, &self.ssh_meta, &self.theme)].into();
+        }
         match &self.picker {
             Some(picker) => {
                 let list = self.picker_entries();
@@ -787,6 +1089,11 @@ impl App {
         ];
         if self.picker.is_some() {
             subscriptions.push(event::listen_with(picker_keys));
+        }
+        match self.ssh_panel.as_ref().map(|p| p.form.is_some()) {
+            Some(false) => subscriptions.push(event::listen_with(ssh_keys)),
+            Some(true) => subscriptions.push(event::listen_with(ssh_form_keys)),
+            None => {}
         }
         if self.config.cursor_blink {
             subscriptions.push(iced::time::every(Duration::from_millis(530)).map(|_| Message::BlinkTick));
@@ -809,6 +1116,31 @@ fn global_event(event: iced::Event, _status: event::Status, _window: window::Id)
 }
 
 /// Pfeiltasten im Theme-Wähler (das Suchfeld hat dabei den Fokus).
+/// Tasten im SSH-Fenster (das Suchfeld hat dabei den Fokus).
+fn ssh_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    use keyboard::key::Named;
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else { return None };
+    match key {
+        keyboard::Key::Named(Named::ArrowUp) => Some(Message::SshMove(-1)),
+        keyboard::Key::Named(Named::ArrowDown) => Some(Message::SshMove(1)),
+        keyboard::Key::Named(Named::PageUp) => Some(Message::SshMove(-8)),
+        keyboard::Key::Named(Named::PageDown) => Some(Message::SshMove(8)),
+        keyboard::Key::Named(Named::Enter) => Some(Message::SshConnect { split: modifiers.control() }),
+        keyboard::Key::Character(c) if modifiers.control() && c.as_str() == "n" => Some(Message::SshNew),
+        keyboard::Key::Character(c) if modifiers.control() && c.as_str() == "e" => Some(Message::SshEdit),
+        _ => None,
+    }
+}
+
+/// Tab springt im SSH-Formular ins nächste Feld.
+fn ssh_form_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else { return None };
+    match key {
+        keyboard::Key::Named(keyboard::key::Named::Tab) => Some(Message::SshFocus { back: modifiers.shift() }),
+        _ => None,
+    }
+}
+
 fn picker_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     use keyboard::key::Named;
     match event {

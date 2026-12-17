@@ -70,7 +70,7 @@ impl Config {
         self.line_height = self.line_height.clamp(1.0, 2.5);
         self.padding = self.padding.clamp(0.0, 48.0);
         self.scrollback = self.scrollback.min(200_000);
-        self.opacity = self.opacity.clamp(0.2, 1.0);
+        self.opacity = self.opacity.clamp(0.0, 1.0);
         if self.font_family.trim().is_empty() {
             self.font_family = Config::default().font_family;
         }
@@ -106,7 +106,7 @@ cursor_blink = false
 # Shell, leer = Standard-Shell des Benutzers. Beispiel: "/usr/bin/fish" oder "bash -l"
 shell = ""
 
-# Deckkraft des Hintergrunds: 1.0 = deckend, 0.85 = leicht durchsichtig
+# Deckkraft des Hintergrunds: 1.0 = deckend, 0.0 = ganz durchsichtig (Text bleibt deckend)
 opacity = 1.0
 
 # Unschärfe hinter dem Fenster. Wirkt erst nach einem Neustart von Damast.

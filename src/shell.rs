@@ -92,6 +92,15 @@ pub struct Launch {
     pub env: HashMap<String, String>,
 }
 
+impl Launch {
+    /// Einen bestimmten Befehl starten (Argumente bleiben unverändert).
+    pub fn command(program: String, args: Vec<String>) -> Self {
+        let mut env = HashMap::new();
+        env.insert("DAMAST_STATE".to_string(), state_dir().display().to_string());
+        Self { shell: Some(tty::Shell::new(program, args)), env }
+    }
+}
+
 fn integration_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from("/tmp")).join("damast").join("shell")
 }

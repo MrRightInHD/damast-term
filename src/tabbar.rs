@@ -14,6 +14,8 @@ const MAX_LABEL: usize = 28;
 pub struct TabInfo {
     pub label: String,
     pub sync: bool,
+    /// Farbe, wenn im aktiven Bereich des Tabs ssh läuft
+    pub ssh: Option<Color>,
 }
 
 pub struct BarState<'a> {
@@ -63,6 +65,16 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
         };
 
         let mut content = row![].spacing(8).align_y(Alignment::Center);
+        if let Some(ssh_color) = tab.ssh {
+            content = content.push(
+                container(text("SSH").font(FONT).size(9).color(ssh_color)).padding(Padding::from([1, 4])).style(
+                    move |_| container::Style {
+                        border: Border { color: ssh_color, width: 1.0, radius: 3.0.into() },
+                        ..Default::default()
+                    },
+                ),
+            );
+        }
         if tab.sync {
             content = content.push(
                 container(text("SYNC").font(FONT).size(9).color(sync_color)).padding(Padding::from([1, 4])).style(
@@ -96,7 +108,13 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
             .style(move |_| container::Style { background: tab_bg, ..Default::default() });
 
         // Akzentlinie oben am aktiven Tab (liegt über dem Tab)
-        let marker_color = if is_active { accent } else { Color::TRANSPARENT };
+        // SSH-Tabs tragen ihre Farbe immer, beim aktiven Tab kräftig
+        let marker_color = match (tab.ssh, is_active) {
+            (Some(color), true) => color,
+            (Some(color), false) => Color { a: 0.5, ..color },
+            (None, true) => accent,
+            (None, false) => Color::TRANSPARENT,
+        };
         let marker = container(Space::new().width(Length::Fill).height(2)).width(Length::Fill).style(move |_| {
             container::Style { background: Some(Background::Color(marker_color)), ..Default::default() }
         });

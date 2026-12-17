@@ -1,7 +1,7 @@
 //! Theme-Wähler (Strg+Shift+P): Liste mit Live-Vorschau, Suche und Favoriten.
 
 use iced::widget::{Space, column, container, mouse_area, row, scrollable, text, text_input};
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
 
 use crate::Message;
 use crate::theme::{Theme, to_iced};
@@ -17,6 +17,8 @@ pub struct Picker {
     pub selected: usize,
     /// Theme vor dem Öffnen, für Esc
     pub original: String,
+    /// Eintrag unter der Maus (nur Markierung, ändert die Auswahl nicht)
+    pub hovered: Option<usize>,
 }
 
 /// Gefilterte Liste: Favoriten zuerst, dann der Rest in fester Reihenfolge.
@@ -91,7 +93,8 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
                 .padding(Padding::from([0, 6]))
                 .center_y(Length::Fill),
         )
-        .on_press(Message::ToggleFavorite(theme.id.clone()));
+        .on_press(Message::ToggleFavorite(theme.id.clone()))
+        .interaction(mouse::Interaction::Pointer);
 
         let label_color = if selected { fg } else { Color { a: 0.85, ..fg } };
         let mut label = row![text(theme.label.clone()).font(FONT).size(13).color(label_color)]
@@ -102,8 +105,21 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
         }
 
         let content = row![star, preview(theme), label].spacing(10).align_y(Alignment::Center);
-        let row_bg = if selected { Some(Background::Color(Color { a: 0.16, ..accent })) } else { None };
-        let row_border = if selected { accent } else { Color::TRANSPARENT };
+        let hovered = picker.hovered == Some(index);
+        let row_bg = if selected {
+            Some(Background::Color(Color { a: 0.16, ..accent }))
+        } else if hovered {
+            Some(Background::Color(Color { a: 0.07, ..fg }))
+        } else {
+            None
+        };
+        let row_border = if selected {
+            accent
+        } else if hovered {
+            Color { a: 0.35, ..accent }
+        } else {
+            Color::TRANSPARENT
+        };
         let entry = container(content)
             .padding(Padding::from([0, 8]))
             .height(ROW_HEIGHT)
@@ -114,8 +130,14 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
                 border: Border { color: row_border, width: 1.0, radius: 4.0.into() },
                 ..Default::default()
             });
-        rows =
-            rows.push(mouse_area(entry).on_press(Message::PickerSelect(index)).on_double_click(Message::PickerConfirm));
+        rows = rows.push(
+            mouse_area(entry)
+                .on_press(Message::PickerSelect(index))
+                .on_double_click(Message::PickerConfirm)
+                .on_enter(Message::PickerHover(index, true))
+                .on_exit(Message::PickerHover(index, false))
+                .interaction(mouse::Interaction::Pointer),
+        );
     }
     if list.is_empty() {
         rows = rows.push(container(text("Kein Theme gefunden").font(FONT).size(13).color(muted)).padding(10));
@@ -132,11 +154,13 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
     });
 
     // Klick neben das Fenster bricht ab, Klicks im Fenster nicht
-    let panel = mouse_area(panel).on_press(Message::Noop);
+    // Normaler Zeiger im Fenster, sonst schlägt der Text-Zeiger des Terminals darunter durch
+    let panel = mouse_area(panel).on_press(Message::Noop).interaction(mouse::Interaction::Idle);
     mouse_area(container(panel).center(Length::Fill).style(|_| container::Style {
         background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
         ..Default::default()
     }))
     .on_press(Message::PickerCancel)
+    .interaction(mouse::Interaction::Idle)
     .into()
 }

@@ -136,10 +136,15 @@ impl Terminal {
         sender: UnboundedSender<PtyEvent>,
         cwd: Option<std::path::PathBuf>,
         opts: &Options,
+        command: Option<(String, Vec<String>)>,
     ) -> std::io::Result<Self> {
         let size = GridSize { columns: 80, lines: 24, cell_width: 9.0, cell_height: 18.0 };
 
-        let launch = shell::launch(&opts.shell, opts.integration);
+        // Eigener Befehl (z. B. ssh) statt der Shell, dann ohne Integration
+        let launch = match command {
+            Some((program, args)) => shell::Launch::command(program, args),
+            None => shell::launch(&opts.shell, opts.integration),
+        };
         let mut env = launch.env;
         env.insert("TERM_PROGRAM".to_string(), "damast".to_string());
         env.insert("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string());
@@ -186,6 +191,10 @@ impl Terminal {
     /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.
     pub fn wakeup_handled(&self) {
         self.wakeup_pending.store(false, Ordering::Release);
+    }
+
+    pub fn child_pid(&self) -> u32 {
+        self.child_pid
     }
 
     /// Aktueller Ordner der Shell (für neue Tabs, Bereiche und den Verlauf).

@@ -26,6 +26,12 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 - Syntax highlighting while typing and history suggestions (directory-aware)
 - Five prompt styles including a Powerline prompt, with git branch and exit status
 - Desktop notification when a long-running command finishes in the background
+- SSH manager (Ctrl+Shift+H): hosts from `~/.ssh/config`, search, groups, favorites, colors,
+  connect in a new tab or side by side. Hosts added in Damast go to `~/.ssh/config.d/damast.conf`
+  (included from `~/.ssh/config`, a backup is made first), so plain `ssh name` works everywhere.
+- SSH sessions are marked: SSH badge and colored line on the tab, colored pane frame and a small
+  `SSH · host` sign, also when you type `ssh` yourself
+- No passwords or key contents are ever stored, only the path to a key (`IdentityFile`)
 - Runs your default shell in a GPU-rendered window (Wayland and X11)
 - Full colors: 16, 256 and true color, bold, italic, underline, strikethrough
 - Ligatures, wide characters (CJK), emoji, gap-free block elements
@@ -47,6 +53,7 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Alt+Arrow keys | Move between panes |
 | Ctrl+Shift+S | Sync input to all panes of the tab |
 | Ctrl+Shift+P | Theme picker |
+| Ctrl+Shift+H | SSH manager (Enter = new tab, Ctrl+Enter = side by side, Ctrl+N = new host, Ctrl+E = edit) |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (copies a selected block's output if no text is selected) |
 | Ctrl+Shift+Alt+C | Copy the selected block's command |
 | Ctrl+Shift+Up / Ctrl+Shift+Down | Jump to previous / next command |
@@ -76,7 +83,7 @@ Changes apply immediately when the file is saved.
 | `cursor_style` | `"block"` | `block`, `beam` or `underline` |
 | `cursor_blink` | `false` | Blinking cursor |
 | `shell` | `""` | Shell to start, empty = your default shell |
-| `opacity` | `1.0` | Background opacity (0.2–1.0) |
+| `opacity` | `1.0` | Background opacity (0.0–1.0, text stays opaque) |
 | `blur` | `false` | Blur behind the window (needs restart; currently no effect on KDE Plasma Wayland, see Known limitations) |
 | `shell_integration` | `true` | Load the shell integration (bash, zsh, fish) |
 | `prompt` | `"none"` | `none`, `damast`, `minimal`, `arrow`, `classic`, `twoline` |
@@ -105,9 +112,18 @@ cargo build --release
   (`opacity`) works. Blur will be enabled once iced/winit support the new protocol, or Damast
   requests it directly via `ext_background_effect_manager_v1`.
 
+### PuTTY keys (.ppk)
+
+OpenSSH cannot use PuTTY keys directly. Convert them once (the key stays on your disk):
+
+```
+puttygen key.ppk -O private-openssh -o ~/.ssh/key
+chmod 600 ~/.ssh/key
+```
+
 ## Roadmap
 
-- v0.5 SSH manager based on `~/.ssh/config`
+- ~~v0.5 SSH manager based on `~/.ssh/config`~~ done
 - v0.6 Command palette, search, notifications, session restore
 - v0.7 Drop-down mode
 

@@ -8,6 +8,37 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.5.2
+
+- Durchsichtigkeit in feinen Stufen: Auf vielen Systemen wählte iced ein Bildformat mit nur 2 Bit Alpha
+  (4 Stufen). Ab opacity ≈ 0.84 war das Fenster dadurch komplett deckend, darunter sprang es.
+  Damast bevorzugt jetzt ein Format mit 8 Bit Alpha (angepasste Kopie von iced_wgpu unter patches/).
+- opacity geht jetzt bis 0.0 (vorher stillschweigend mindestens 0.2)
+- DAMAST_DEBUG=1 zeigt beim Start die angebotenen und das gewählte Bildformat
+
+## 0.5.1
+
+- Mauszeiger im SSH-Fenster und in der Theme-Auswahl: normaler Pfeil statt Text-Cursor
+  (der Text-Cursor des Terminals darunter schlug durch). Hand über Einträgen, Sternen und Farbpunkten,
+  Text-Cursor nur noch im Suchfeld und in Eingabefeldern.
+- Einträge unter der Maus werden dezent hervorgehoben (die Auswahl bleibt, wo sie ist;
+  in der Theme-Auswahl wechselt das Theme also nicht schon beim Drüberfahren)
+
+## 0.5.0
+
+- SSH-Fenster (Strg+Shift+H): alle Hosts aus ~/.ssh/config (mit Include, Muster wie web-* werden ausgelassen),
+  Suche, Gruppen, Favoriten, Farbe je Host, „zuletzt verbunden“
+- Verbinden mit Enter in neuem Tab, Strg+Enter daneben; schlägt die Verbindung fehl,
+  bleibt die Meldung stehen, bis Enter gedrückt wird
+- Hosts anlegen, bearbeiten, löschen (Strg+N / Strg+E): landen in ~/.ssh/config.d/damast.conf,
+  die per Include in ~/.ssh/config eingebunden wird (vorher Sicherung config.damast-backup).
+  Hosts aus der eigenen config sind schreibgeschützt, Gruppe/Farbe/Favorit gehen trotzdem.
+- Schlüssel wählbar aus ~/.ssh; gespeichert wird nur der Pfad (IdentityFile), nie Passwörter
+  oder Schlüsselinhalte. PuTTY-Schlüssel (.ppk) werden mit Hinweis auf puttygen angezeigt.
+- SSH-Sitzungen sind erkennbar, auch wenn ssh von Hand getippt wird: Tab heißt wie der Host,
+  SSH-Plakette und Farblinie im Tab, Rahmen in der Host-Farbe, kleines Schild „SSH · host“
+- Tab/Shift+Tab springt im Formular von Feld zu Feld
+
 ## 0.4.2
 
 - Nummernblock: Ziffern kommen wieder an (vorher wurde die Taste ohne NumLock-Zustand

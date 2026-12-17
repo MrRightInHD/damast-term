@@ -77,6 +77,8 @@ pub struct TerminalView<'a> {
     active: bool,
     highlight: Highlight,
     history: &'a History,
+    /// Host und Farbe, wenn in diesem Bereich ssh läuft
+    ssh: Option<(String, Color)>,
 }
 
 impl<'a> TerminalView<'a> {
@@ -88,7 +90,12 @@ impl<'a> TerminalView<'a> {
         highlight: Highlight,
         history: &'a History,
     ) -> Self {
-        Self { terminal, theme, style, active, highlight, history }
+        Self { terminal, theme, style, active, highlight, history, ssh: None }
+    }
+
+    pub fn ssh(mut self, ssh: Option<(String, Color)>) -> Self {
+        self.ssh = ssh;
+        self
     }
 }
 
@@ -1006,19 +1013,55 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 fill(renderer, bounds, Color { a: 0.38, ..to_iced(theme.chrome) });
             }
 
-            let frame = match self.highlight {
-                Highlight::None => None,
-                Highlight::Focus if self.active => Some(to_iced(theme.accent)),
-                Highlight::Focus => None,
-                Highlight::Sync => {
+            let ssh_color = self.ssh.as_ref().map(|(_, color)| *color);
+            let frame = match (self.highlight, ssh_color) {
+                (Highlight::Sync, _) => {
                     let color = to_iced(theme.sync);
                     Some(if self.active { color } else { Color { a: 0.55, ..color } })
                 }
+                // SSH-Bereiche haben immer einen Rahmen in der Host-Farbe
+                (_, Some(color)) => Some(if self.active { color } else { Color { a: 0.55, ..color } }),
+                (Highlight::Focus, None) if self.active => Some(to_iced(theme.accent)),
+                _ => None,
             };
             if let Some(color) = frame {
                 renderer.fill_quad(
                     Quad { bounds, border: Border { color, width: 2.0, radius: 0.0.into() }, ..Default::default() },
                     Color::TRANSPARENT,
+                );
+            }
+
+            // Kleines Schild oben rechts: „SSH · host“
+            if let Some((host, color)) = &self.ssh {
+                let label = format!("SSH · {host}");
+                let size = (m.font_size * 0.75).round().max(9.0);
+                let width = label.chars().count() as f32 * size * 0.62 + 12.0;
+                let height = size + 8.0;
+                let sign = Rectangle { x: bounds.x + bounds.width - width - 8.0, y: bounds.y + 6.0, width, height };
+                let bg = to_iced(theme.background);
+                renderer.fill_quad(
+                    Quad {
+                        bounds: sign,
+                        border: Border { color: *color, width: 1.0, radius: 4.0.into() },
+                        ..Default::default()
+                    },
+                    Color { a: 0.85, ..bg },
+                );
+                renderer.fill_text(
+                    text::Text {
+                        content: label,
+                        bounds: Size::new(width, height),
+                        size: Pixels(size),
+                        line_height: text::LineHeight::Absolute(Pixels(height)),
+                        font: FONT,
+                        align_x: text::Alignment::Center,
+                        align_y: Vertical::Top,
+                        shaping: text::Shaping::Advanced,
+                        wrapping: text::Wrapping::None,
+                    },
+                    Point::new(sign.x + width / 2.0, sign.y),
+                    *color,
+                    bounds,
                 );
             }
         });

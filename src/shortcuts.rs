@@ -18,6 +18,8 @@ pub enum Action {
     FocusPane(Direction),
     ToggleSync,
     ThemePicker,
+    /// SSH-Fenster öffnen
+    SshManager,
     Copy,
     /// Befehl des markierten Blocks kopieren
     CopyCommand,
@@ -47,6 +49,7 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
                     "e" => Some(Action::SplitStacked),
                     "s" => Some(Action::ToggleSync),
                     "p" => Some(Action::ThemePicker),
+                    "h" => Some(Action::SshManager),
                     "c" => Some(Action::Copy),
                     "v" => Some(Action::Paste),
                     "+" | "=" => Some(Action::ZoomIn),
