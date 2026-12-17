@@ -39,7 +39,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
     let muted = to_iced(theme.muted);
     let sync_color = to_iced(theme.sync);
     let chrome = theme.chrome_color();
-    let separator = theme.separator_color();
+    let separator = Color { a: theme.chrome_opacity(), ..to_iced(theme.separator) };
     let background = theme.background_color();
     let hover_bg = Color { a: 0.5, ..background };
 

@@ -37,6 +37,11 @@ const SPLIT_WIDTH: f32 = widget::SPLIT_GAP;
 
 fn main() -> iced::Result {
     // TERM und COLORTERM für die Shell setzen (vor dem Start weiterer Threads)
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("Damast {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     alacritty_terminal::tty::setup_env();
 
     config::ensure_exists();
@@ -692,7 +697,8 @@ impl App {
                 }
                 None => container(text("")).into(),
             };
-            pane_grid::Content::new(content)
+            // Ohne eigenen Hintergrund (sonst liegt eine zweite Farbschicht unter dem Terminal)
+            pane_grid::Content::new(content).style(|_| container::Style::default())
         })
         .spacing(SPLIT_WIDTH)
         .on_resize(8, Message::PaneResized)
@@ -708,11 +714,9 @@ impl App {
             }
         });
 
-        let separator = self.theme.separator_color();
-        let body = container(grid)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| container::Style { background: Some(Background::Color(separator)), ..Default::default() });
+        // Kein eigener Hintergrund: die Bereiche zeichnen Hintergrund und Trennlinien selbst,
+        // sonst lägen zwei Farbschichten übereinander und die Transparenz wäre ungleichmäßig
+        let body = container(grid).width(Length::Fill).height(Length::Fill);
 
         let mut main = column![bar];
         if let Some(err) = &self.config_error {

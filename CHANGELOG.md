@@ -2,6 +2,15 @@
 
 Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung = letzte Zahl).
 
+## 0.3.3
+
+- Terminalbereich ist jetzt wirklich so durchsichtig wie in der Config eingestellt
+  (unter dem Terminal lag noch eine zweite Farbschicht, die Korrektur aus 0.3.1 hatte sie nicht erreicht)
+
+## 0.3.2
+
+- Tab-Leiste bei Transparenz deckender, damast --version
+
 ## 0.3.1
 
 - Transparenz gleichmäßig: Tab-Leiste und Terminal sind gleich durchsichtig (vorher lagen hinter dem

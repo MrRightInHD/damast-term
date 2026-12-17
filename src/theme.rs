@@ -120,8 +120,13 @@ impl Theme {
         Color { a: self.opacity, ..to_iced(self.background) }
     }
 
+    /// Die Tab-Leiste ist weniger durchsichtig als der Terminalbereich.
     pub fn chrome_color(&self) -> Color {
-        Color { a: self.opacity, ..to_iced(self.chrome) }
+        Color { a: self.chrome_opacity(), ..to_iced(self.chrome) }
+    }
+
+    pub fn chrome_opacity(&self) -> f32 {
+        self.opacity + (1.0 - self.opacity) * 0.6
     }
 
     pub fn separator_color(&self) -> Color {
