@@ -1,0 +1,208 @@
+//! Konfiguration: ~/.config/damast/config.toml
+//!
+//! Fehlt die Datei, wird sie mit kommentierten Standardwerten angelegt.
+//! Änderungen werden beim Speichern automatisch übernommen. Wenn Damast selbst
+//! etwas speichert (Theme, Favoriten), bleiben Kommentare und Reihenfolge erhalten.
+
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorStyle {
+    Block,
+    Beam,
+    Underline,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub theme: String,
+    pub font_family: String,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub padding: f32,
+    pub scrollback: usize,
+    pub cursor_style: CursorStyle,
+    pub cursor_blink: bool,
+    pub shell: String,
+    pub opacity: f32,
+    pub blur: bool,
+    pub favorites: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: "damast".to_string(),
+            font_family: "JetBrains Mono".to_string(),
+            font_size: 14.0,
+            line_height: 1.36,
+            padding: 8.0,
+            scrollback: 10_000,
+            cursor_style: CursorStyle::Block,
+            cursor_blink: false,
+            shell: String::new(),
+            opacity: 1.0,
+            blur: false,
+            favorites: vec!["damast".to_string()],
+        }
+    }
+}
+
+impl Config {
+    /// Werte in sinnvolle Grenzen bringen.
+    fn sanitize(mut self) -> Self {
+        self.font_size = self.font_size.clamp(6.0, 48.0);
+        self.line_height = self.line_height.clamp(1.0, 2.5);
+        self.padding = self.padding.clamp(0.0, 48.0);
+        self.scrollback = self.scrollback.min(200_000);
+        self.opacity = self.opacity.clamp(0.2, 1.0);
+        if self.font_family.trim().is_empty() {
+            self.font_family = Config::default().font_family;
+        }
+        self
+    }
+}
+
+const TEMPLATE: &str = r##"# Damast – Konfiguration
+# Änderungen werden beim Speichern sofort übernommen.
+
+# Farbschema. Auswahl mit Vorschau: Strg+Shift+P
+# Eigene Themes: ~/.config/damast/themes/<name>.toml
+theme = "damast"
+
+# Schrift: jede installierte Monospace-Schrift, z. B. "Fira Code", "Hack", "Noto Sans Mono"
+# "JetBrains Mono" ist eingebaut und immer vorhanden.
+font_family = "JetBrains Mono"
+font_size = 14
+
+# Zeilenhöhe als Faktor der Schriftgröße (1.0 = eng, 1.36 = Standard)
+line_height = 1.36
+
+# Innenabstand zwischen Rand und Text in Pixeln
+padding = 8
+
+# Anzahl Zeilen im Verlauf
+scrollback = 10000
+
+# Cursor: "block", "beam" (Balken) oder "underline" (Unterstrich)
+cursor_style = "block"
+cursor_blink = false
+
+# Shell, leer = Standard-Shell des Benutzers. Beispiel: "/usr/bin/fish" oder "bash -l"
+shell = ""
+
+# Deckkraft des Hintergrunds: 1.0 = deckend, 0.85 = leicht durchsichtig
+opacity = 1.0
+
+# Unschärfe hinter dem Fenster (KDE). Wirkt erst nach einem Neustart von Damast.
+blur = false
+
+# Favoriten im Theme-Wähler (werden mit dem Stern gesetzt)
+favorites = ["damast"]
+"##;
+
+pub fn dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("damast")
+}
+
+pub fn path() -> PathBuf {
+    dir().join("config.toml")
+}
+
+pub fn themes_dir() -> PathBuf {
+    dir().join("themes")
+}
+
+/// Legt Config-Ordner, Beispiel-Theme und Config-Datei an, falls nötig.
+pub fn ensure_exists() {
+    let _ = std::fs::create_dir_all(themes_dir());
+    let path = path();
+    if !path.exists() {
+        let _ = std::fs::write(&path, TEMPLATE);
+    }
+    let example = themes_dir().join("beispiel.toml.txt");
+    if !example.exists() {
+        let _ = std::fs::write(example, THEME_EXAMPLE);
+    }
+}
+
+const THEME_EXAMPLE: &str = r##"# Beispiel für ein eigenes Theme.
+# Kopieren nach z. B. mein-theme.toml (Endung .toml), dann erscheint es im Theme-Wähler.
+
+name = "Mein Theme"
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+# optional:
+cursor = "#f5e0dc"
+selection = "#45475a"
+accent = "#89b4fa"
+sync = "#fab387"
+# 16 Farben: schwarz, rot, grün, gelb, blau, magenta, cyan, weiß, danach die hellen Varianten
+colors = [
+  "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+  "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+]
+"##;
+
+/// Lädt die Config. Bei einem Fehler kommt eine verständliche Meldung zurück.
+pub fn load() -> Result<Config, String> {
+    let text = std::fs::read_to_string(path()).map_err(|e| format!("Config nicht lesbar: {e}"))?;
+    toml::from_str::<Config>(&text).map(Config::sanitize).map_err(|e| describe_error(&text, &e))
+}
+
+/// Kurze, verständliche Fehlermeldung mit Zeilennummer.
+fn describe_error(text: &str, error: &toml::de::Error) -> String {
+    let line = error.span().map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
+    let message = error.message();
+    // "unknown field `x`, expected one of ..." -> nur der erste Teil
+    let message = message.split(", expected").next().unwrap_or(message).trim();
+    let message = message
+        .replace("unknown field", "unbekannte Einstellung")
+        .replace("invalid type", "falscher Typ")
+        .replace("unknown variant", "unbekannter Wert");
+    match line {
+        Some(line) => format!("config.toml Zeile {line}: {message} – bisherige Einstellungen bleiben aktiv"),
+        None => format!("config.toml: {message} – bisherige Einstellungen bleiben aktiv"),
+    }
+}
+
+/// Zeitpunkt der letzten Änderung an Config oder Theme-Dateien.
+pub fn last_modified() -> Option<SystemTime> {
+    let mut latest = std::fs::metadata(path()).and_then(|m| m.modified()).ok();
+    if let Ok(entries) = std::fs::read_dir(themes_dir()) {
+        for entry in entries.flatten() {
+            if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                latest = Some(latest.map_or(modified, |l| l.max(modified)));
+            }
+        }
+    }
+    latest
+}
+
+/// Speichert einzelne Werte, ohne Kommentare der Datei zu verlieren.
+fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut)) -> Result<(), String> {
+    let path = path();
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| TEMPLATE.to_string());
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| format!("Fehler in config.toml: {e}"))?;
+    change(&mut doc);
+    std::fs::write(&path, doc.to_string()).map_err(|e| format!("Config nicht speicherbar: {e}"))
+}
+
+pub fn save_theme(theme: &str) -> Result<(), String> {
+    edit(|doc| doc["theme"] = toml_edit::value(theme))
+}
+
+pub fn save_favorites(favorites: &[String]) -> Result<(), String> {
+    edit(|doc| {
+        let mut array = toml_edit::Array::new();
+        for favorite in favorites {
+            array.push(favorite.as_str());
+        }
+        doc["favorites"] = toml_edit::value(array);
+    })
+}

@@ -9,7 +9,7 @@ together in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.2). Linux first, other platforms later.
+> Status: early development (v0.3). Linux first, other platforms later.
 
 ## Features
 
@@ -18,6 +18,8 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 - The active pane is always obvious: accent frame, other panes dimmed
 - Sync input: type into all panes of a tab at once
 - New tabs and panes open in the current directory
+- 29 built-in themes with live preview picker and favorites, custom themes from files
+- Configuration file with live reload, transparency and background blur
 - Runs your default shell in a GPU-rendered window (Wayland and X11)
 - Full colors: 16, 256 and true color, bold, italic, underline, strikethrough
 - Ligatures, wide characters (CJK), emoji, gap-free block elements
@@ -38,6 +40,7 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Ctrl+Shift+E | Split stacked |
 | Alt+Arrow keys | Move between panes |
 | Ctrl+Shift+S | Sync input to all panes of the tab |
+| Ctrl+Shift+P | Theme picker |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste |
 | Shift+Insert | Paste |
 | Middle click | Paste selection |
@@ -45,6 +48,27 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Shift+Home / Shift+End | Scroll to top / bottom |
 | Ctrl+Shift+Plus / Minus / 0 | Bigger / smaller / default font size |
 | Shift + mouse | Select text even if an app uses the mouse |
+
+## Configuration
+
+On first start Damast creates `~/.config/damast/config.toml` with commented defaults.
+Changes apply immediately when the file is saved.
+
+| Key | Default | Description |
+|---|---|---|
+| `theme` | `"damast"` | Color theme (choose with Ctrl+Shift+P) |
+| `font_family` | `"JetBrains Mono"` | Any installed monospace font |
+| `font_size` | `14` | Font size |
+| `line_height` | `1.36` | Line height as a factor of the font size |
+| `padding` | `8` | Space between window border and text |
+| `scrollback` | `10000` | Lines kept in history |
+| `cursor_style` | `"block"` | `block`, `beam` or `underline` |
+| `cursor_blink` | `false` | Blinking cursor |
+| `shell` | `""` | Shell to start, empty = your default shell |
+| `opacity` | `1.0` | Background opacity (0.2–1.0) |
+| `blur` | `false` | Blur behind the window (KDE, needs restart) |
+
+Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
 
 ## Building
 
@@ -58,7 +82,6 @@ cargo build --release
 
 ## Roadmap
 
-- v0.3 Themes, configuration file, favorites
 - v0.4 Shell integration: command blocks, prompt styles (bash, zsh, fish)
 - v0.5 SSH manager based on `~/.ssh/config`
 - v0.6 Command palette, search, notifications, session restore

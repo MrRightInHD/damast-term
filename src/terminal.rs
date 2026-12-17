@@ -17,6 +17,7 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{self, Term, TermMode};
 use alacritty_terminal::tty;
+use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use futures::channel::mpsc::UnboundedSender;
 
 /// Ereignis aus einer Terminal-Sitzung, mit ID der Sitzung.
@@ -73,6 +74,26 @@ impl EventListener for EventProxy {
     }
 }
 
+/// Einstellungen aus der Config, die das Terminal selbst betreffen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    pub scrollback: usize,
+    pub cursor_shape: CursorShape,
+    pub cursor_blink: bool,
+    /// Leer = Standard-Shell
+    pub shell: String,
+}
+
+impl Options {
+    fn term_config(&self) -> term::Config {
+        term::Config {
+            scrolling_history: self.scrollback,
+            default_cursor_style: CursorStyle { shape: self.cursor_shape, blinking: self.cursor_blink },
+            ..Default::default()
+        }
+    }
+}
+
 pub struct Terminal {
     pub id: u64,
     term: Arc<FairMutex<Term<EventProxy>>>,
@@ -85,7 +106,12 @@ pub struct Terminal {
 impl Terminal {
     // `..Default::default()` wird unter Windows gebraucht (zusätzliches Feld)
     #[allow(clippy::needless_update)]
-    pub fn new(id: u64, sender: UnboundedSender<PtyEvent>, cwd: Option<std::path::PathBuf>) -> std::io::Result<Self> {
+    pub fn new(
+        id: u64,
+        sender: UnboundedSender<PtyEvent>,
+        cwd: Option<std::path::PathBuf>,
+        opts: &Options,
+    ) -> std::io::Result<Self> {
         let size = GridSize { columns: 80, lines: 24, cell_width: 9.0, cell_height: 18.0 };
 
         let mut env = std::collections::HashMap::new();
@@ -93,7 +119,11 @@ impl Terminal {
         env.insert("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string());
 
         let options = tty::Options {
-            shell: None, // Standard-Shell des Benutzers ($SHELL bzw. /etc/passwd)
+            // Leer = Standard-Shell des Benutzers ($SHELL bzw. /etc/passwd)
+            shell: {
+                let mut parts = opts.shell.split_whitespace().map(str::to_string);
+                parts.next().map(|program| tty::Shell::new(program, parts.collect()))
+            },
             working_directory: cwd.or_else(|| std::env::var_os("HOME").map(Into::into)),
             drain_on_exit: false,
             env,
@@ -103,7 +133,7 @@ impl Terminal {
         let wakeup_pending = Arc::new(AtomicBool::new(false));
         let proxy = EventProxy { id, sender, wakeup_pending: wakeup_pending.clone() };
 
-        let config = term::Config { scrolling_history: 10_000, ..Default::default() };
+        let config = opts.term_config();
         let pty = tty::new(&options, size.into(), id)?;
         let child_pid = pty.child().id();
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
@@ -118,6 +148,16 @@ impl Terminal {
     /// Zugriff auf den Bildschirmspeicher (gesperrt, solange die Sperre gehalten wird).
     pub fn lock(&self) -> impl std::ops::DerefMut<Target = Term<EventProxy>> + '_ {
         self.term.lock()
+    }
+
+    /// Übernimmt geänderte Einstellungen (Verlauf, Cursor) aus der Config.
+    pub fn apply_options(&self, opts: &Options) {
+        self.term.lock().set_options(opts.term_config());
+    }
+
+    /// Soll der Cursor gerade blinken? (Config oder Wunsch des Programms)
+    pub fn cursor_blinking(&self) -> bool {
+        self.term.lock().cursor_style().blinking
     }
 
     /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.

@@ -1,6 +1,8 @@
 //! Damast – ein Terminal, das das Beste aus vielen Terminals vereint.
 
+mod config;
 mod input;
+mod picker;
 mod shortcuts;
 mod tabbar;
 mod terminal;
@@ -10,22 +12,26 @@ mod widget;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use alacritty_terminal::event::Event as TermEvent;
+use alacritty_terminal::vte::ansi::CursorShape;
 use futures::channel::mpsc::{self, UnboundedSender};
 use futures::{SinkExt, StreamExt};
+use iced::widget::operation::AbsoluteOffset;
 use iced::widget::pane_grid::{self, Axis, PaneGrid};
-use iced::widget::{column, container};
-use iced::{Background, Element, Length, Size, Subscription, Task, event, keyboard, mouse, window};
+use iced::widget::{column, container, stack, text};
+use iced::{Background, Color, Element, Font, Length, Size, Subscription, Task, event, keyboard, mouse, window};
 
+use config::Config;
+use picker::Picker;
 use shortcuts::Action;
 use terminal::{PtyEvent, Terminal};
 use theme::{Theme, to_iced};
 use widget::{Highlight, TerminalView};
 
-const DEFAULT_FONT_SIZE: f32 = 14.0;
-const MIN_FONT_SIZE: f32 = 7.0;
-const MAX_FONT_SIZE: f32 = 40.0;
+const MIN_FONT_SIZE: f32 = 6.0;
+const MAX_FONT_SIZE: f32 = 48.0;
 /// Breite der Trennlinie zwischen Bereichen
 const SPLIT_WIDTH: f32 = 4.0;
 
@@ -33,10 +39,18 @@ fn main() -> iced::Result {
     // TERM und COLORTERM für die Shell setzen (vor dem Start weiterer Threads)
     alacritty_terminal::tty::setup_env();
 
-    iced::application(App::new, App::update, App::view)
+    config::ensure_exists();
+    let (config, error) = match config::load() {
+        Ok(config) => (config, None),
+        Err(err) => (Config::default(), Some(err)),
+    };
+    let blur = config.blur;
+
+    iced::application(move || App::new(config.clone(), error.clone()), App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)
         .theme(|_: &App| iced::Theme::Dark)
+        .style(|_: &App, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: Color::WHITE })
         .font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf").as_slice())
         .font(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf").as_slice())
         .font(include_bytes!("../assets/fonts/JetBrainsMono-Italic.ttf").as_slice())
@@ -45,6 +59,8 @@ fn main() -> iced::Result {
         .window(window::Settings {
             size: Size::new(1000.0, 650.0),
             min_size: Some(Size::new(360.0, 200.0)),
+            transparent: true,
+            blur,
             #[cfg(target_os = "linux")]
             platform_specific: window::settings::PlatformSpecific {
                 application_id: "damast".to_string(),
@@ -75,7 +91,16 @@ pub enum Message {
     StartRename(usize),
     RenameChanged(String),
     RenameSubmit,
-    RenameCancel,
+    Escape,
+    CheckConfig,
+    BlinkTick,
+    PickerMove(i32),
+    PickerFilter(String),
+    PickerSelect(usize),
+    PickerConfirm,
+    PickerCancel,
+    ToggleFavorite(String),
+    Noop,
 }
 
 struct Tab {
@@ -108,33 +133,164 @@ struct App {
     tabs: Vec<Tab>,
     active: usize,
     next_id: u64,
+
+    config: Config,
+    config_modified: Option<SystemTime>,
+    config_error: Option<String>,
+    /// Eingebaute und eigene Themes
+    themes: Vec<Theme>,
+    /// Aktuell angezeigtes Theme (im Theme-Wähler auch die Vorschau)
     theme: Theme,
+    font: Font,
     font_size: f32,
+    blink_on: bool,
+
     hovered_tab: Option<usize>,
     dragging_tab: Option<usize>,
     renaming: Option<(usize, String)>,
+    picker: Option<Picker>,
     error: Option<String>,
 }
 
+/// Schriftnamen müssen für die ganze Laufzeit gültig sein.
+fn font_for(family: &str) -> Font {
+    if family == "JetBrains Mono" {
+        return widget::FONT;
+    }
+    Font::with_name(Box::leak(family.to_string().into_boxed_str()))
+}
+
 impl App {
-    fn new() -> Self {
-        Self {
+    fn new(config: Config, error: Option<String>) -> Self {
+        let mut app = Self {
             sender: None,
             terminals: HashMap::new(),
             titles: HashMap::new(),
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
+            font: font_for(&config.font_family),
+            font_size: config.font_size,
+            config,
+            config_modified: config::last_modified(),
+            config_error: error,
+            themes: Vec::new(),
             theme: Theme::default(),
-            font_size: DEFAULT_FONT_SIZE,
+            blink_on: true,
             hovered_tab: None,
             dragging_tab: None,
             renaming: None,
+            picker: None,
             error: None,
+        };
+        app.reload_themes();
+        let id = app.config.theme.clone();
+        app.show_theme(&id);
+        app
+    }
+
+    // --- Config und Themes -------------------------------------------------
+
+    fn terminal_options(&self) -> terminal::Options {
+        terminal::Options {
+            scrollback: self.config.scrollback,
+            cursor_shape: match self.config.cursor_style {
+                config::CursorStyle::Block => CursorShape::Block,
+                config::CursorStyle::Beam => CursorShape::Beam,
+                config::CursorStyle::Underline => CursorShape::Underline,
+            },
+            cursor_blink: self.config.cursor_blink,
+            shell: self.config.shell.clone(),
         }
     }
 
-    // --- Hilfsfunktionen ---------------------------------------------------
+    /// Eingebaute Themes plus Dateien aus ~/.config/damast/themes
+    /// (gleicher Name ersetzt ein eingebautes Theme).
+    fn reload_themes(&mut self) -> Vec<String> {
+        let mut themes = theme::builtin();
+        let mut errors = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(config::themes_dir()) {
+            let mut paths: Vec<PathBuf> =
+                entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "toml")).collect();
+            paths.sort();
+            for path in paths {
+                match theme::load_file(&path) {
+                    Ok(theme) => match themes.iter_mut().find(|t| t.id == theme.id) {
+                        Some(existing) => *existing = theme,
+                        None => themes.push(theme),
+                    },
+                    Err(err) => errors.push(format!("Theme {}: {err}", path.display())),
+                }
+            }
+        }
+        self.themes = themes;
+        errors
+    }
+
+    /// Zeigt ein Theme an (ohne zu speichern).
+    fn show_theme(&mut self, id: &str) {
+        let mut theme = self.themes.iter().find(|t| t.id == id).cloned().unwrap_or_default();
+        theme.opacity = self.config.opacity;
+        self.theme = theme;
+    }
+
+    fn check_config(&mut self) {
+        let modified = config::last_modified();
+        if modified == self.config_modified || self.picker.is_some() {
+            return;
+        }
+        self.config_modified = modified;
+        let theme_errors = self.reload_themes();
+        match config::load() {
+            Ok(new) => {
+                if new.font_family != self.config.font_family {
+                    self.font = font_for(&new.font_family);
+                }
+                if new.font_size != self.config.font_size {
+                    self.font_size = new.font_size;
+                }
+                self.config = new;
+                let options = self.terminal_options();
+                for terminal in self.terminals.values() {
+                    terminal.apply_options(&options);
+                }
+                self.config_error = (!theme_errors.is_empty()).then(|| theme_errors.join(" · "));
+            }
+            Err(err) => self.config_error = Some(err),
+        }
+        let id = self.config.theme.clone();
+        self.show_theme(&id);
+    }
+
+    fn picker_entries(&self) -> Vec<&Theme> {
+        let filter = self.picker.as_ref().map(|p| p.filter.as_str()).unwrap_or("");
+        picker::entries(&self.themes, &self.config.favorites, filter)
+    }
+
+    fn picker_preview(&mut self) -> Task<Message> {
+        let Some(selected) = self.picker.as_ref().map(|p| p.selected) else { return Task::none() };
+        let id = self.picker_entries().get(selected).map(|t| t.id.clone());
+        if let Some(id) = id {
+            self.show_theme(&id);
+        }
+        iced::widget::operation::scroll_to(
+            picker::LIST,
+            AbsoluteOffset { x: None, y: Some(picker::scroll_offset(selected)) },
+        )
+    }
+
+    fn open_picker(&mut self) -> Task<Message> {
+        let original = self.theme.id.clone();
+        self.renaming = None;
+        self.picker = Some(Picker { filter: String::new(), selected: 0, original: original.clone() });
+        let selected = self.picker_entries().iter().position(|t| t.id == original).unwrap_or(0);
+        if let Some(picker) = &mut self.picker {
+            picker.selected = selected;
+        }
+        iced::widget::operation::focus(picker::FILTER_INPUT).chain(self.picker_preview())
+    }
+
+    // --- Tabs und Bereiche -------------------------------------------------
 
     fn tab_label(&self, tab: &Tab) -> String {
         if let Some(name) = &tab.name {
@@ -160,7 +316,7 @@ impl App {
         let sender = self.sender.clone()?;
         let id = self.next_id;
         self.next_id += 1;
-        match Terminal::new(id, sender, cwd) {
+        match Terminal::new(id, sender, cwd, &self.terminal_options()) {
             Ok(terminal) => {
                 self.terminals.insert(id, terminal);
                 Some(id)
@@ -246,6 +402,14 @@ impl App {
         }
     }
 
+    /// Alle Sitzungen, die eine Eingabe bekommen: bei Sync alle im Tab.
+    fn input_targets(&self, id: u64) -> Vec<u64> {
+        match self.tabs.iter().find(|t| t.pane_of(id).is_some()) {
+            Some(tab) if tab.sync => tab.terminal_ids(),
+            _ => vec![id],
+        }
+    }
+
     // --- Nachrichten -------------------------------------------------------
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -258,6 +422,7 @@ impl App {
             }
             Message::Pty(id, event) => return self.handle_pty_event(id, &event),
             Message::Input(id, bytes) => {
+                self.blink_on = true;
                 for target in self.input_targets(id) {
                     if let Some(terminal) = self.terminals.get(&target) {
                         terminal.input(bytes.clone());
@@ -328,17 +493,77 @@ impl App {
                     tab.name = (!value.is_empty()).then(|| value.to_string());
                 }
             }
-            Message::RenameCancel => self.renaming = None,
+            Message::Escape => {
+                self.renaming = None;
+                if self.picker.is_some() {
+                    return self.update(Message::PickerCancel);
+                }
+            }
+            Message::CheckConfig => self.check_config(),
+            Message::BlinkTick => self.blink_on = !self.blink_on,
+            Message::PickerMove(delta) => {
+                let count = self.picker_entries().len();
+                if let Some(picker) = &mut self.picker
+                    && count > 0
+                {
+                    picker.selected = (picker.selected as i32 + delta).clamp(0, count as i32 - 1) as usize;
+                    return self.picker_preview();
+                }
+            }
+            Message::PickerFilter(value) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.filter = value;
+                    picker.selected = 0;
+                    return self.picker_preview();
+                }
+            }
+            Message::PickerSelect(index) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.selected = index;
+                    return self.picker_preview();
+                }
+            }
+            Message::PickerConfirm => {
+                let chosen =
+                    self.picker.as_ref().and_then(|p| self.picker_entries().get(p.selected).map(|t| t.id.clone()));
+                self.picker = None;
+                if let Some(id) = chosen {
+                    self.show_theme(&id);
+                    self.config.theme = id.clone();
+                    if let Err(err) = config::save_theme(&id) {
+                        self.config_error = Some(err);
+                    }
+                    self.config_modified = config::last_modified();
+                }
+            }
+            Message::PickerCancel => {
+                if let Some(picker) = self.picker.take() {
+                    self.show_theme(&picker.original);
+                }
+            }
+            Message::ToggleFavorite(id) => {
+                let current =
+                    self.picker.as_ref().and_then(|p| self.picker_entries().get(p.selected).map(|t| t.id.clone()));
+                if let Some(pos) = self.config.favorites.iter().position(|f| *f == id) {
+                    self.config.favorites.remove(pos);
+                } else {
+                    self.config.favorites.push(id);
+                }
+                if let Err(err) = config::save_favorites(&self.config.favorites) {
+                    self.config_error = Some(err);
+                }
+                self.config_modified = config::last_modified();
+                // Auswahl bleibt auf demselben Theme, auch wenn es in der Liste wandert
+                if let Some(current) = current {
+                    let index = self.picker_entries().iter().position(|t| t.id == current).unwrap_or(0);
+                    if let Some(picker) = &mut self.picker {
+                        picker.selected = index;
+                    }
+                }
+            }
+            Message::Noop => {}
         }
         Task::none()
-    }
-
-    /// Alle Sitzungen, die eine Eingabe bekommen: bei Sync alle im Tab.
-    fn input_targets(&self, id: u64) -> Vec<u64> {
-        match self.tabs.iter().find(|t| t.pane_of(id).is_some()) {
-            Some(tab) if tab.sync => tab.terminal_ids(),
-            _ => vec![id],
-        }
     }
 
     fn handle_action(&mut self, action: Action) -> Task<Message> {
@@ -376,9 +601,10 @@ impl App {
                     tab.sync = !tab.sync;
                 }
             }
+            Action::ThemePicker => return self.open_picker(),
             Action::ZoomIn => self.font_size = (self.font_size + 1.0).min(MAX_FONT_SIZE),
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
-            Action::ZoomReset => self.font_size = DEFAULT_FONT_SIZE,
+            Action::ZoomReset => self.font_size = self.config.font_size,
             // Werden direkt im Terminal-Widget erledigt
             Action::Copy | Action::Paste => {}
         }
@@ -424,8 +650,12 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         let Some(tab) = self.tabs.get(self.active) else {
-            let text = self.error.clone().unwrap_or_default();
-            return container(iced::widget::text(text)).center(Length::Fill).into();
+            let message = self.error.clone().unwrap_or_default();
+            let bg = self.theme.background_color();
+            return container(text(message))
+                .center(Length::Fill)
+                .style(move |_| container::Style { background: Some(Background::Color(bg)), ..Default::default() })
+                .into();
         };
 
         let bar = tabbar::view(
@@ -445,15 +675,22 @@ impl App {
         } else {
             Highlight::None
         };
-        let renaming = self.renaming.is_some();
+        let keyboard_free = self.renaming.is_none() && self.picker.is_none();
+        let style = widget::Style {
+            font: self.font,
+            font_size: self.font_size,
+            line_height: self.config.line_height,
+            padding: self.config.padding,
+            blink_on: self.blink_on || !self.config.cursor_blink,
+        };
 
         let grid = PaneGrid::new(&tab.panes, |pane, id, _maximized| {
             let content: Element<'_, Message> = match self.terminals.get(id) {
                 Some(terminal) => {
-                    let active = pane == tab.focus && !renaming;
-                    TerminalView::new(terminal, &self.theme, self.font_size, active, highlight).into()
+                    let active = pane == tab.focus && keyboard_free;
+                    TerminalView::new(terminal, &self.theme, style, active, highlight).into()
                 }
-                None => container(iced::widget::text("")).into(),
+                None => container(text("")).into(),
             };
             pane_grid::Content::new(content)
         })
@@ -463,35 +700,83 @@ impl App {
             let accent = to_iced(self.theme.accent);
             move |_| pane_grid::Style {
                 hovered_region: pane_grid::Highlight {
-                    background: Background::Color(iced::Color::TRANSPARENT),
+                    background: Background::Color(Color::TRANSPARENT),
                     border: iced::Border::default(),
                 },
                 picked_split: pane_grid::Line { color: accent, width: SPLIT_WIDTH },
-                hovered_split: pane_grid::Line { color: iced::Color { a: 0.7, ..accent }, width: SPLIT_WIDTH },
+                hovered_split: pane_grid::Line { color: Color { a: 0.7, ..accent }, width: SPLIT_WIDTH },
             }
         });
 
-        let separator = to_iced(self.theme.separator);
+        let separator = self.theme.separator_color();
         let body = container(grid)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(move |_| container::Style { background: Some(Background::Color(separator)), ..Default::default() });
 
-        column![bar, body].into()
+        let mut main = column![bar];
+        if let Some(err) = &self.config_error {
+            main = main.push(
+                container(text(err.clone()).font(widget::FONT).size(12).color(Color::WHITE))
+                    .padding([4, 10])
+                    .width(Length::Fill)
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(Color::from_rgb8(0x7a, 0x22, 0x22))),
+                        ..Default::default()
+                    }),
+            );
+        }
+        let main = main.push(body);
+
+        match &self.picker {
+            Some(picker) => {
+                let list = self.picker_entries();
+                let overlay = picker::view(picker, &list, &self.config.favorites, &self.theme);
+                stack![main, overlay].into()
+            }
+            None => main.into(),
+        }
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
+        let mut subscriptions = vec![
             Subscription::run(pty_events),
-            event::listen_with(|event, _status, _window| match event {
-                iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::MouseReleased),
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
-                    ..
-                }) => Some(Message::RenameCancel),
-                _ => None,
-            }),
-        ])
+            event::listen_with(global_event),
+            iced::time::every(Duration::from_secs(1)).map(|_| Message::CheckConfig),
+        ];
+        if self.picker.is_some() {
+            subscriptions.push(event::listen_with(picker_keys));
+        }
+        if self.config.cursor_blink {
+            subscriptions.push(iced::time::every(Duration::from_millis(530)).map(|_| Message::BlinkTick));
+        }
+        Subscription::batch(subscriptions)
+    }
+}
+
+fn global_event(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::MouseReleased),
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            ..
+        }) => Some(Message::Escape),
+        _ => None,
+    }
+}
+
+/// Pfeiltasten im Theme-Wähler (das Suchfeld hat dabei den Fokus).
+fn picker_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    use keyboard::key::Named;
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), .. }) => match named {
+            Named::ArrowUp => Some(Message::PickerMove(-1)),
+            Named::ArrowDown => Some(Message::PickerMove(1)),
+            Named::PageUp => Some(Message::PickerMove(-8)),
+            Named::PageDown => Some(Message::PickerMove(8)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

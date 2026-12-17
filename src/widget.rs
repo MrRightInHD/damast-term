@@ -27,10 +27,19 @@ use crate::shortcuts::{self, Action};
 use crate::terminal::{GridSize, Terminal};
 use crate::theme::{Theme, dim, to_iced};
 
-/// Innenabstand zwischen Rand und Text.
-const PADDING: f32 = 8.0;
-
+/// Eingebaute Schrift (immer vorhanden, auch für die Oberfläche).
 pub const FONT: Font = Font::with_name("JetBrains Mono");
+
+/// Darstellungs-Einstellungen aus der Config.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Style {
+    pub font: Font,
+    pub font_size: f32,
+    pub line_height: f32,
+    pub padding: f32,
+    /// Blink-Phase: false = blinkender Cursor gerade unsichtbar
+    pub blink_on: bool,
+}
 
 /// Hervorhebung eines Bereichs, damit immer klar ist, wohin getippt wird.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,21 +55,23 @@ pub enum Highlight {
 pub struct TerminalView<'a> {
     terminal: &'a Terminal,
     theme: &'a Theme,
-    font_size: f32,
+    style: Style,
     /// Dieser Bereich bekommt die Tastatureingaben
     active: bool,
     highlight: Highlight,
 }
 
 impl<'a> TerminalView<'a> {
-    pub fn new(terminal: &'a Terminal, theme: &'a Theme, font_size: f32, active: bool, highlight: Highlight) -> Self {
-        Self { terminal, theme, font_size, active, highlight }
+    pub fn new(terminal: &'a Terminal, theme: &'a Theme, style: Style, active: bool, highlight: Highlight) -> Self {
+        Self { terminal, theme, style, active, highlight }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Metrics {
+    font: Font,
     font_size: f32,
+    line_height: f32,
     cell_width: f32,
     cell_height: f32,
 }
@@ -86,9 +97,12 @@ impl State {
 }
 
 /// Misst die Zellgröße der Schrift (einmal pro Schriftgröße).
-fn metrics(state: &State, font_size: f32) -> Metrics {
+fn metrics(state: &State, style: &Style) -> Metrics {
+    let (font, font_size, line_height) = (style.font, style.font_size, style.line_height);
     if let Some(m) = state.metrics.get()
+        && m.font == font
         && m.font_size == font_size
+        && m.line_height == line_height
     {
         return m;
     }
@@ -98,15 +112,15 @@ fn metrics(state: &State, font_size: f32) -> Metrics {
         bounds: Size::INFINITE,
         size: Pixels(font_size),
         line_height: text::LineHeight::Relative(1.0),
-        font: FONT,
+        font,
         align_x: text::Alignment::Left,
         align_y: Vertical::Top,
         shaping: text::Shaping::Basic,
         wrapping: text::Wrapping::None,
     });
     let cell_width = (paragraph.min_bounds().width / 100.0).max(1.0);
-    let cell_height = (font_size * 1.36).round().max(1.0);
-    let m = Metrics { font_size, cell_width, cell_height };
+    let cell_height = (font_size * line_height).round().max(1.0);
+    let m = Metrics { font, font_size, line_height, cell_width, cell_height };
     state.metrics.set(Some(m));
     m
 }
@@ -123,16 +137,17 @@ impl TerminalView<'_> {
     }
 
     fn grid_size(&self, bounds: Rectangle, m: Metrics) -> GridSize {
-        let columns = ((bounds.width - 2.0 * PADDING) / m.cell_width).floor().max(1.0) as usize;
-        let lines = ((bounds.height - 2.0 * PADDING) / m.cell_height).floor().max(1.0) as usize;
+        let padding = self.style.padding;
+        let columns = ((bounds.width - 2.0 * padding) / m.cell_width).floor().max(1.0) as usize;
+        let lines = ((bounds.height - 2.0 * padding) / m.cell_height).floor().max(1.0) as usize;
         GridSize { columns, lines, cell_width: m.cell_width, cell_height: m.cell_height }
     }
 
     /// Pixelposition -> (Zeile, Spalte, Hälfte der Zelle) im sichtbaren Bereich.
     fn cell_at(&self, bounds: Rectangle, m: Metrics, position: Point) -> (usize, usize, Side) {
         let size = self.terminal.size();
-        let x = (position.x - bounds.x - PADDING).max(0.0);
-        let y = (position.y - bounds.y - PADDING).max(0.0);
+        let x = (position.x - bounds.x - self.style.padding).max(0.0);
+        let y = (position.y - bounds.y - self.style.padding).max(0.0);
         let column = ((x / m.cell_width) as usize).min(size.columns.saturating_sub(1));
         let line = ((y / m.cell_height) as usize).min(size.lines.saturating_sub(1));
         let side = if x % m.cell_width < m.cell_width / 2.0 { Side::Left } else { Side::Right };
@@ -296,7 +311,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
     ) {
         let state = tree.state.downcast_mut::<State>();
         let bounds = layout.bounds();
-        let m = metrics(state, self.font_size);
+        let m = metrics(state, &self.style);
 
         // Rastergröße an die Bereichsgröße anpassen
         self.terminal.resize(self.grid_size(bounds, m));
@@ -442,14 +457,15 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
     ) {
         let state = tree.state.downcast_ref::<State>();
         let bounds = layout.bounds();
-        let m = metrics(state, self.font_size);
+        let m = metrics(state, &self.style);
         let theme = self.theme;
         let (cw, ch) = (m.cell_width, m.cell_height);
-        let origin = Point::new(bounds.x + PADDING, bounds.y + PADDING);
+        let origin = Point::new(bounds.x + self.style.padding, bounds.y + self.style.padding);
         let has_focus = self.active && state.window_focused;
 
+        // Standard-Hintergrund mit Deckkraft aus der Config; farbige Zellen bleiben deckend
         let background = to_iced(theme.background);
-        fill(renderer, bounds, background);
+        fill(renderer, bounds, theme.background_color());
 
         let term = self.terminal.lock();
         let screen_lines = term.screen_lines();
@@ -459,7 +475,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let offset = content.display_offset;
         let selection = content.selection;
         let cursor = content.cursor;
-        let cursor_visible = content.mode.contains(TermMode::SHOW_CURSOR) && cursor.shape != CursorShape::Hidden;
+        let blink_hidden = has_focus && !self.style.blink_on && term.cursor_style().blinking;
+        let cursor_visible =
+            content.mode.contains(TermMode::SHOW_CURSOR) && cursor.shape != CursorShape::Hidden && !blink_hidden;
         let block_cursor = cursor_visible && has_focus && cursor.shape == CursorShape::Block;
 
         let mut bg_run: Option<(usize, usize, usize, Color)> = None; // Zeile, Startspalte, Endspalte, Farbe
@@ -544,7 +562,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             let font = Font {
                 weight: if bold { Weight::Bold } else { Weight::Normal },
                 style: if italic { FontStyle::Italic } else { FontStyle::Normal },
-                ..FONT
+                ..self.style.font
             };
 
             if c == ' ' || c == '\t' || flags.contains(Flags::HIDDEN) {

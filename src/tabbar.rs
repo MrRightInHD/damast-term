@@ -38,9 +38,9 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
     let fg = to_iced(theme.foreground);
     let muted = to_iced(theme.muted);
     let sync_color = to_iced(theme.sync);
-    let chrome = to_iced(theme.chrome);
-    let separator = to_iced(theme.separator);
-    let background = to_iced(theme.background);
+    let chrome = theme.chrome_color();
+    let separator = theme.separator_color();
+    let background = theme.background_color();
     let hover_bg = Color { a: 0.5, ..background };
 
     let mut tabs = row![].height(Length::Fill).align_y(Alignment::Center);

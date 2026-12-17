@@ -2,6 +2,21 @@
 
 Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung = letzte Zahl).
 
+## 0.3.0
+
+- Config-Datei ~/.config/damast/config.toml, wird beim ersten Start mit Kommentaren angelegt
+- Änderungen an der Config gelten sofort beim Speichern, ohne Neustart (außer Unschärfe)
+- Einstellbar: Theme, Schrift, Schriftgröße, Zeilenhöhe, Innenabstand, Verlauf, Cursor-Form,
+  Cursor-Blinken, Shell, Deckkraft (Transparenz), Unschärfe hinter dem Fenster (KDE)
+- Fehler in der Config werden als kurze Zeile mit Zeilennummer angezeigt, alte Werte bleiben aktiv
+- 29 eingebaute Themes, darunter Matrix, Cyberpunk, Neon, Pikachu, Gold, Silber, Bronze,
+  Catppuccin, Dracula, Nord, Gruvbox, Tokyo Night, Rosé Pine, Solarized und helle Varianten
+- Eigene Themes als Datei in ~/.config/damast/themes/ (Beispiel liegt bei)
+- Theme-Wähler (Strg+Shift+P): Live-Vorschau beim Durchgehen, Suche, Favoriten per Stern oben,
+  Enter übernimmt und speichert, Esc stellt das vorherige Theme wieder her
+- Tab-Leiste, Rahmen und Trennlinien passen sich jedem Theme an
+- Strg+Shift+0 setzt die Schriftgröße auf den Wert aus der Config zurück
+
 ## 0.2.0
 
 - Tabs: Leiste oben mit Akzentlinie am aktiven Tab, + für neuen Tab, × und Mittelklick zum Schließen
