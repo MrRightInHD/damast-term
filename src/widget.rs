@@ -343,6 +343,17 @@ impl TerminalView<'_> {
             }
         }
 
+        // "before"-Hooks: Enter erst nach Prüfung (und ggf. Rückfrage) an die Shell
+        if crate::hooks::has_before()
+            && mods.is_empty()
+            && matches!(key, Key::Named(Named::Enter))
+            && !mode.contains(TermMode::ALT_SCREEN)
+        {
+            self.terminal.set_selected_block(None);
+            shell.publish(Message::EnterPressed(self.id(), self.terminal.typed_command()));
+            return true;
+        }
+
         if let Some(bytes) = input::encode(key, text, mods, mode) {
             self.terminal.set_selected_block(None);
             shell.publish(Message::Input(self.id(), bytes));
@@ -663,6 +674,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let mut text_run = TextRun::default();
         let mut glyphs: Vec<Glyph> = Vec::new();
         let mut decorations: Vec<(Rectangle, Color)> = Vec::new();
+        // Ausgabe-Hooks mit Hervorhebung: Text jeder sichtbaren Zeile sammeln
+        let highlight_hooks = crate::hooks::has_highlight();
+        let mut row_text: Vec<String> = if highlight_hooks { vec![String::new(); screen_lines] } else { Vec::new() };
         // Bilder: oberste sichtbare Platzhalter-Zelle je Bild (Zeile, Spalte, Bildzeile)
         let mut image_cells: HashMap<u32, (usize, usize, usize)> = HashMap::new();
 
@@ -694,6 +708,10 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 && let Some((image, image_row)) = graphics::parse_link(link.id())
             {
                 image_cells.entry(image).or_insert((line, column, image_row));
+            }
+
+            if highlight_hooks && line < screen_lines {
+                row_text[line].push(if cell.c == '\0' { ' ' } else { cell.c });
             }
 
             // Prompts für die Befehlsblöcke merken
@@ -834,6 +852,28 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         }
         flush_bg(renderer, &mut bg_run);
         text_run.flush(&mut glyphs);
+
+        // Zeilen, auf die ein Ausgabe-Hook passt: rot hinterlegt, Strich am rechten Rand
+        if highlight_hooks {
+            let warn = to_iced(theme.ansi[1]);
+            for (row, text) in row_text.iter().enumerate() {
+                let text = text.trim();
+                // Prompt- und Eingabezeilen nicht (nur Ausgabe)
+                if !text.is_empty() && row_prompt[row].is_none() && crate::hooks::highlighted(text) {
+                    let y = origin.y + row as f32 * ch;
+                    fill(
+                        renderer,
+                        Rectangle::new(Point::new(bounds.x, y), Size::new(bounds.width, ch)),
+                        Color { a: 0.16, ..warn },
+                    );
+                    fill(
+                        renderer,
+                        Rectangle::new(Point::new(bounds.x + bounds.width - 3.0, y), Size::new(3.0, ch)),
+                        warn,
+                    );
+                }
+            }
+        }
 
         // Bilder über dem Hintergrund, unter dem Text (Platzhalter sind Leerzeichen)
         if !image_cells.is_empty() {

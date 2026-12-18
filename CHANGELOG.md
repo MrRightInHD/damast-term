@@ -8,6 +8,19 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.9.0
+
+- Hooks in ~/.config/damast/hooks.toml („wenn X, dann Y“), Änderungen wirken sofort, Fehler mit Hinweis
+  unter den Tabs. Beim ersten Start mit kommentierten, ausgeschalteten Beispielen.
+- Auslöser: SSH-Verbindung (Host, Gruppe), Befehl fertig (Befehl, Exit-Code, Mindestdauer),
+  Text in der Ausgabe (nur echte Ausgabe, nicht Prompt und Eingabe), Ordnerwechsel, vor dem Ausführen
+- Aktionen: Befehl ausführen (mit DAMAST_*-Variablen), Text tippen (bei SSH erst nach dem Login,
+  nie in eine Passwortabfrage), Desktop-Meldung, Push, Zeilen hervorheben, Tab einfärben, Rückfrage
+- Push-Dienste: Pushover, Gotify, ntfy, Webhook (JSON passt für Discord, Home Assistant u. a.).
+  Tokens direkt, aus einer Datei oder einer Umgebungsvariablen; hooks.toml wird auf chmod 600 gesetzt.
+- Rückfrage vor gefährlichen Befehlen: J führt aus, N/Enter/Esc bricht ab (Enter absichtlich „nein“)
+- Palette: „Hooks bearbeiten“
+
 ## 0.8.0
 
 - Bilder im Terminal: Kitty-Grafikprotokoll (direkt, Datei, temporäre Datei; PNG und Rohdaten,

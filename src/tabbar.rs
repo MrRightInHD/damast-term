@@ -18,6 +18,8 @@ pub struct TabInfo {
     pub ssh: Option<Color>,
     /// Was im Hintergrund passiert ist
     pub badge: Option<Badge>,
+    /// Farbe aus einem Hook (geht vor der SSH-Farbe)
+    pub color: Option<Color>,
 }
 
 /// Hinweis an Tabs im Hintergrund (wichtigstes zuerst).
@@ -133,7 +135,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
 
         // Akzentlinie oben am aktiven Tab (liegt über dem Tab)
         // SSH-Tabs tragen ihre Farbe immer, beim aktiven Tab kräftig
-        let marker_color = match (tab.ssh, is_active) {
+        let marker_color = match (tab.color.or(tab.ssh), is_active) {
             (Some(color), true) => color,
             (Some(color), false) => Color { a: 0.5, ..color },
             (None, true) => accent,

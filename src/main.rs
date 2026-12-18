@@ -6,6 +6,7 @@ mod dropdown;
 mod graphics;
 mod highlight;
 mod history;
+mod hooks;
 mod input;
 mod palette;
 mod picker;
@@ -103,6 +104,7 @@ fn main() -> iced::Result {
     alacritty_terminal::tty::setup_env();
 
     config::ensure_exists();
+    hooks::ensure_exists();
     shell::install_scripts();
     let (config, error) = match config::load() {
         Ok(config) => (config, None),
@@ -189,6 +191,10 @@ pub enum Message {
     DismissBanner,
     /// Takt für animierte Bilder (neu zeichnen)
     AnimationTick,
+    /// Enter in einer Sitzung, wenn "before"-Hooks aktiv sind (Sitzung, Zeile)
+    EnterPressed(u64, String),
+    /// Antwort auf die Rückfrage eines Hooks
+    ConfirmAnswer(bool),
     // SSH-Fenster
     SshFilter(String),
     SshMove(i32),
@@ -293,6 +299,28 @@ struct App {
     screen: Option<dropdown::Screen>,
     /// Sekundentakt (zählt mit)
     ticks: u64,
+
+    hooks: hooks::Hooks,
+    hooks_error: Option<String>,
+    /// SSH-Hooks schon ausgelöst für: Sitzung -> Host
+    ssh_hooked: HashMap<u64, String>,
+    /// Letzter bekannter Ordner je Sitzung (für "cd"-Hooks)
+    last_dirs: HashMap<u64, PathBuf>,
+    /// Tabfarbe aus einem Hook: Sitzung -> (Farbname, Auslöser)
+    hook_colors: HashMap<u64, (String, hooks::Trigger)>,
+    /// Zuletzt Ausgabe gesehen (für das Tippen nach dem SSH-Login)
+    last_output: HashMap<u64, std::time::Instant>,
+    /// Text, den ein SSH-Hook tippen soll, sobald der Login durch ist
+    hook_typing: HashMap<u64, (String, std::time::Instant)>,
+    /// Offene Rückfrage eines "before"-Hooks
+    confirm: Option<PendingConfirm>,
+}
+
+struct PendingConfirm {
+    terminal: u64,
+    text: String,
+    hooks: Vec<usize>,
+    context: hooks::Context,
 }
 
 /// Schriftnamen müssen für die ganze Laufzeit gültig sein.
@@ -344,7 +372,18 @@ impl App {
             banner: None,
             screen: None,
             ticks: 0,
+            hooks: hooks::Hooks::empty(),
+            hooks_error: None,
+            ssh_hooked: HashMap::new(),
+            last_dirs: HashMap::new(),
+            hook_colors: HashMap::new(),
+            last_output: HashMap::new(),
+            hook_typing: HashMap::new(),
+            confirm: None,
         };
+        if let Some(Err(err)) = app.hooks.reload_if_changed() {
+            app.hooks_error = Some(err);
+        }
         app.reload_themes();
         let id = app.config.theme.clone();
         app.show_theme(&id);
@@ -537,6 +576,7 @@ impl App {
             action("Schrift kleiner", "zoom out font smaller", Action::ZoomOut),
             action("Schrift Standardgröße", "zoom reset font default", Action::ZoomReset),
             Entry::new("Einstellungen öffnen (config.toml)", "", "config settings preferences", Command::OpenConfig),
+            Entry::new("Hooks bearbeiten (hooks.toml)", "", "hooks automation trigger push", Command::EditHooks),
         ];
         for (style, description) in [
             ("damast", "Powerline"),
@@ -631,6 +671,15 @@ impl App {
                 Task::none()
             }
             Command::DropdownQuit => iced::exit(),
+            Command::EditHooks => {
+                hooks::ensure_exists();
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(hooks::path())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                Task::none()
+            }
             Command::DropdownSetup => {
                 if let Some(screen) = dropdown::primary_screen() {
                     self.screen = Some(screen);
@@ -828,6 +877,131 @@ impl App {
         }
     }
 
+    // --- Hooks ---------------------------------------------------------------
+
+    /// SSH-Host und Gruppe einer Sitzung.
+    fn host_context(&self, id: u64) -> (Option<String>, Option<String>) {
+        let host = self.ssh_active.get(&id).cloned();
+        let group = host.as_ref().and_then(|h| self.ssh_meta.hosts.get(h)).and_then(|m| m.group.clone());
+        (host, group)
+    }
+
+    /// Führt passende Hooks aus. Tippen und Tabfarbe betreffen die Sitzung `id`.
+    fn fire_hooks(&mut self, id: u64, trigger: hooks::Trigger, ctx: &hooks::Context) {
+        let matching = self.hooks.matching(trigger, ctx);
+        for index in matching {
+            if !self.hooks.ready(index) {
+                continue;
+            }
+            self.apply_hook(id, index, ctx);
+        }
+    }
+
+    fn apply_hook(&mut self, id: u64, index: usize, ctx: &hooks::Context) {
+        self.hooks.run_side_effects(index, ctx);
+        let Some(hook) = self.hooks.hooks.get(index) else { return };
+        let trigger = hook.trigger();
+        if let Some(color) = hook.tab_color()
+            && matches!(trigger, hooks::Trigger::Ssh | hooks::Trigger::Cd)
+        {
+            self.hook_colors.insert(id, (color.to_string(), trigger));
+        }
+        if let Some(text) = hook.type_text(ctx) {
+            if trigger == hooks::Trigger::Ssh {
+                // Erst tippen, wenn der Login durch ist (siehe send_hook_typing)
+                self.hook_typing.insert(id, (text, std::time::Instant::now()));
+            } else if let Some(terminal) = self.terminals.get(&id) {
+                terminal.input(text.into_bytes());
+            }
+        }
+    }
+
+    /// SSH-Hooks: neue Verbindungen auslösen, beendete aufräumen.
+    fn check_ssh_hooks(&mut self) {
+        let started: Vec<(u64, String)> = self
+            .ssh_active
+            .iter()
+            .filter(|(id, host)| self.ssh_hooked.get(*id) != Some(*host))
+            .map(|(id, host)| (*id, host.clone()))
+            .collect();
+        let ended: Vec<u64> = self.ssh_hooked.keys().copied().filter(|id| !self.ssh_active.contains_key(id)).collect();
+        for id in ended {
+            self.ssh_hooked.remove(&id);
+            self.hook_typing.remove(&id);
+            if self.hook_colors.get(&id).is_some_and(|(_, t)| *t == hooks::Trigger::Ssh) {
+                self.hook_colors.remove(&id);
+            }
+        }
+        for (id, host) in started {
+            self.ssh_hooked.insert(id, host);
+            let (host, group) = self.host_context(id);
+            let ctx = hooks::Context { host, group, ..Default::default() };
+            self.fire_hooks(id, hooks::Trigger::Ssh, &ctx);
+        }
+    }
+
+    /// Tippt den Text eines SSH-Hooks, sobald der Login fertig scheint: mindestens 1,5 s
+    /// nach dem Start, seit 0,4 s keine Ausgabe, und keine Passwortabfrage in der Zeile.
+    fn send_hook_typing(&mut self) {
+        let now = std::time::Instant::now();
+        let ready: Vec<u64> = self
+            .hook_typing
+            .iter()
+            .filter(|(id, (_, since))| {
+                let quiet =
+                    self.last_output.get(*id).is_none_or(|t| now.duration_since(*t) > Duration::from_millis(400));
+                now.duration_since(*since) > Duration::from_millis(1500) && quiet
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ready {
+            let Some(terminal) = self.terminals.get(&id) else {
+                self.hook_typing.remove(&id);
+                continue;
+            };
+            let line = terminal.current_line_text().to_lowercase();
+            let asks = ["password", "passwort", "passphrase", "(yes/no", "verification code"];
+            if asks.iter().any(|a| line.contains(a)) {
+                // Nach einer Minute aufgeben
+                if self.hook_typing.get(&id).is_some_and(|(_, t)| now.duration_since(*t) > Duration::from_secs(60)) {
+                    self.hook_typing.remove(&id);
+                }
+                continue;
+            }
+            if let Some((text, _)) = self.hook_typing.remove(&id) {
+                terminal.input(text.into_bytes());
+            }
+        }
+    }
+
+    /// "cd"-Hooks: Ordnerwechsel erkennen.
+    fn check_dir_hooks(&mut self) {
+        let has_cd = self.hooks.hooks.iter().any(|h| h.trigger() == hooks::Trigger::Cd);
+        let changes: Vec<(u64, PathBuf)> = self
+            .terminals
+            .iter()
+            .filter_map(|(id, t)| t.current_dir().map(|d| (*id, d)))
+            .filter(|(id, dir)| self.last_dirs.get(id) != Some(dir))
+            .collect();
+        for (id, dir) in changes {
+            let first = self.last_dirs.insert(id, dir.clone()).is_none();
+            if !has_cd || first {
+                continue;
+            }
+            if self.hook_colors.get(&id).is_some_and(|(_, t)| *t == hooks::Trigger::Cd) {
+                self.hook_colors.remove(&id);
+            }
+            let (host, group) = self.host_context(id);
+            let ctx = hooks::Context { dir: Some(dir.display().to_string()), host, group, ..Default::default() };
+            self.fire_hooks(id, hooks::Trigger::Cd, &ctx);
+        }
+    }
+
+    fn hook_color(&self, id: u64) -> Option<Color> {
+        let (name, _) = self.hook_colors.get(&id)?;
+        sshpanel::color_of(Some(name), &self.theme)
+    }
+
     /// Name einer Sitzung für Meldungen: Tab-Name, SSH-Host oder Titel.
     fn session_name(&self, id: u64) -> String {
         if let Some(host) = self.ssh_active.get(&id) {
@@ -979,6 +1153,7 @@ impl App {
         if let Some(id) = id {
             self.ssh_active.insert(id, alias);
             self.managed_ssh.insert(id);
+            self.check_ssh_hooks();
         }
         Task::none()
     }
@@ -1217,6 +1392,28 @@ impl App {
             }
             Message::DismissBanner => self.banner = None,
             Message::AnimationTick => {}
+            Message::EnterPressed(id, line) => {
+                let (host, group) = self.host_context(id);
+                let ctx = hooks::Context { line: line.clone(), command: line, host, group, ..Default::default() };
+                let matching = self.hooks.matching(hooks::Trigger::Before, &ctx);
+                match matching.first().and_then(|i| self.hooks.hooks.get(*i)) {
+                    Some(hook) => {
+                        let text = hook.confirm_text(&ctx);
+                        self.confirm = Some(PendingConfirm { terminal: id, text, hooks: matching, context: ctx });
+                    }
+                    None => return self.update(Message::Input(id, b"\r".to_vec())),
+                }
+            }
+            Message::ConfirmAnswer(yes) => {
+                if let Some(pending) = self.confirm.take()
+                    && yes
+                {
+                    for index in &pending.hooks {
+                        self.hooks.run_side_effects(*index, &pending.context);
+                    }
+                    return self.update(Message::Input(pending.terminal, b"\r".to_vec()));
+                }
+            }
             Message::Input(id, bytes) => {
                 self.blink_on = true;
                 self.last_notified.remove(&id);
@@ -1298,6 +1495,9 @@ impl App {
                 if self.palette.take().is_some() {
                     return Task::none();
                 }
+                if self.confirm.take().is_some() {
+                    return Task::none();
+                }
                 if self.ssh_panel.is_none() && self.search.is_some() {
                     self.close_search();
                     return Task::none();
@@ -1313,6 +1513,14 @@ impl App {
             Message::CheckConfig => {
                 self.check_config();
                 self.detect_ssh();
+                match self.hooks.reload_if_changed() {
+                    Some(Ok(())) => self.hooks_error = None,
+                    Some(Err(err)) => self.hooks_error = Some(err),
+                    None => {}
+                }
+                self.check_ssh_hooks();
+                self.check_dir_hooks();
+                self.send_hook_typing();
                 // Neue Ausgabe verschiebt die Treffer, also neu suchen
                 self.search_update(true);
                 self.send_pending_input();
@@ -1664,10 +1872,29 @@ impl App {
                 highlight::refresh_executables();
                 let badge = if *exit == 0 { tabbar::Badge::Done } else { tabbar::Badge::Failed };
                 let hidden = self.mark_tab(id, badge);
+                let (host, group) = self.host_context(id);
+                let ctx = hooks::Context {
+                    command: command.clone().unwrap_or_default(),
+                    exit: Some(*exit),
+                    duration: Some(*duration),
+                    dir: self.terminals.get(&id).and_then(Terminal::current_dir).map(|d| d.display().to_string()),
+                    host,
+                    group,
+                    ..Default::default()
+                };
+                self.fire_hooks(id, hooks::Trigger::Finished, &ctx);
                 let limit = self.config.notify_after;
                 if limit > 0 && duration.as_secs() >= limit && (!self.window_focused || hidden) {
                     let (title, body, icon) = command_message(command.as_deref().unwrap_or("Befehl"), *exit, *duration);
                     return self.desktop_notify(id, &title, &body, icon);
+                }
+                Task::none()
+            }
+            Notice::OutputMatch { generation, hook, line } => {
+                if *generation == self.hooks.current_generation() && self.hooks.ready(*hook) {
+                    let (host, group) = self.host_context(id);
+                    let ctx = hooks::Context { line: line.clone(), host, group, ..Default::default() };
+                    self.apply_hook(id, *hook, &ctx);
                 }
                 Task::none()
             }
@@ -1696,6 +1923,7 @@ impl App {
             TermEvent::Wakeup => {
                 self.mark_tab(id, tabbar::Badge::Activity);
                 self.send_pending_input();
+                self.last_output.insert(id, std::time::Instant::now());
             }
             TermEvent::Bell => {
                 let hidden = self.mark_tab(id, tabbar::Badge::Bell);
@@ -1761,6 +1989,7 @@ impl App {
                         label: self.tab_label(t),
                         sync: t.sync,
                         badge: t.badge,
+                        color: t.focused_terminal().and_then(|id| self.hook_color(id)),
                         ssh: t.focused_terminal().and_then(|id| self.ssh_info(id)).map(|(_, color)| color),
                     })
                     .collect(),
@@ -1782,7 +2011,8 @@ impl App {
             && self.picker.is_none()
             && self.ssh_panel.is_none()
             && self.palette.is_none()
-            && self.search.is_none();
+            && self.search.is_none()
+            && self.confirm.is_none();
         let style = widget::Style {
             font: self.font,
             font_size: self.font_size,
@@ -1831,7 +2061,9 @@ impl App {
         let body = container(grid).width(Length::Fill).height(Length::Fill);
 
         let mut main = column![bar];
-        if let Some(err) = &self.config_error {
+        let errors: Vec<&String> = self.config_error.iter().chain(self.hooks_error.iter()).collect();
+        if !errors.is_empty() {
+            let err = errors.iter().map(|e| e.as_str()).collect::<Vec<_>>().join(" · ");
             main = main.push(
                 container(text(err.clone()).font(widget::FONT).size(12).color(Color::WHITE))
                     .padding([4, 10])
@@ -1879,6 +2111,9 @@ impl App {
         if let Some(palette) = &self.palette {
             return stack![main, palette::view(palette, &self.theme)].into();
         }
+        if let Some(confirm) = &self.confirm {
+            return stack![main, confirm_view(&confirm.text, &self.theme)].into();
+        }
         match &self.picker {
             Some(picker) => {
                 let list = self.picker_entries();
@@ -1912,6 +2147,9 @@ impl App {
         }
         if self.palette.is_some() {
             subscriptions.push(event::listen_with(palette_keys));
+        }
+        if self.confirm.is_some() {
+            subscriptions.push(event::listen_with(confirm_keys));
         }
         if self.search.is_some() && self.palette.is_none() && self.ssh_panel.is_none() && self.picker.is_none() {
             subscriptions.push(event::listen_with(search_keys));
@@ -1970,6 +2208,67 @@ fn ssh_form_keys(event: iced::Event, _status: event::Status, _window: window::Id
         keyboard::Key::Named(keyboard::key::Named::Tab) => Some(Message::SshFocus { back: modifiers.shift() }),
         _ => None,
     }
+}
+
+/// Rückfrage: J/Y führt aus, N/Enter/Esc bricht ab (Enter absichtlich "nein").
+fn confirm_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else { return None };
+    match key {
+        keyboard::Key::Character(c) if matches!(c.as_str(), "j" | "J" | "y" | "Y") => {
+            Some(Message::ConfirmAnswer(true))
+        }
+        keyboard::Key::Character(c) if matches!(c.as_str(), "n" | "N") => Some(Message::ConfirmAnswer(false)),
+        keyboard::Key::Named(keyboard::key::Named::Enter) => Some(Message::ConfirmAnswer(false)),
+        _ => None,
+    }
+}
+
+/// Fenster für die Rückfrage eines "before"-Hooks.
+fn confirm_view<'a>(message: &'a str, theme: &'a Theme) -> Element<'a, Message> {
+    use iced::widget::{button, row};
+    let fg = to_iced(theme.foreground);
+    let warn = to_iced(theme.ansi[1]);
+    let muted = to_iced(theme.muted);
+    let mut lines = message.lines();
+    let title = lines.next().unwrap_or("Wirklich ausführen?");
+    let detail: Vec<&str> = lines.collect();
+    let mut content = column![text(title).font(widget::FONT).size(15).color(fg)].spacing(10);
+    if !detail.is_empty() {
+        content = content.push(
+            container(text(detail.join("\n")).font(widget::FONT).size(13).color(warn))
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    border: iced::Border { color: warn, width: 1.0, radius: 4.0.into() },
+                    ..Default::default()
+                }),
+        );
+    }
+    let styled = |label: &'a str, answer: bool, color: Color| {
+        button(text(label).font(widget::FONT).size(13)).padding([5, 14]).on_press(Message::ConfirmAnswer(answer)).style(
+            move |_, status| button::Style {
+                background: Some(Background::Color(Color {
+                    a: if matches!(status, button::Status::Hovered) { 0.35 } else { 0.18 },
+                    ..color
+                })),
+                text_color: fg,
+                border: iced::Border { color, width: 1.0, radius: 4.0.into() },
+                ..Default::default()
+            },
+        )
+    };
+    content =
+        content.push(text("J = ausführen · N, Enter oder Esc = abbrechen").font(widget::FONT).size(11).color(muted));
+    content = content.push(
+        row![
+            iced::widget::Space::new().width(Length::Fill),
+            styled("Abbrechen", false, muted),
+            styled("Ausführen", true, warn)
+        ]
+        .spacing(10),
+    );
+    let panel = container(content).padding(16).width(480).style(sshpanel::panel_style(theme));
+    sshpanel::overlay(panel.into(), Message::ConfirmAnswer(false))
 }
 
 /// Enter in der Suche: nach oben, mit Shift nach unten. F3 ebenso.

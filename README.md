@@ -56,6 +56,11 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
   (works with `chafa`, `timg`, `img2sixel`, `yazi`, `fastfetch` …, also over SSH),
   animated GIFs, images scroll with the text. `damast show picture.png` shows an image directly.
 
+- Hooks ("when X happens, do Y") in `~/.config/damast/hooks.toml`: on SSH connect, finished command,
+  matching output, directory change, or before running a command (confirmation for dangerous
+  commands). Actions: run a command, type text, desktop notification, push (Pushover, Gotify, ntfy,
+  webhook), highlight lines, color the tab.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -114,6 +119,32 @@ Changes apply immediately when the file is saved.
 | `image_memory_mb` | `256` | Memory for images per pane (MB), oldest images are dropped first |
 
 Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
+
+## Hooks
+
+Hooks live in `~/.config/damast/hooks.toml` (palette: "Hooks bearbeiten"). The file is created with
+commented, disabled examples and is only readable by you (`chmod 600`). Changes apply immediately.
+
+| `on` | When | Conditions |
+|---|---|---|
+| `ssh` | SSH connection established | `host` (wildcards), `group` |
+| `finished` | Command finished (shell integration) | `command` (regex), `exit` (`error`/`ok`/`any`), `min_seconds` |
+| `output` | Output line matches | `pattern` (regex, case-insensitive) |
+| `cd` | Changed into a directory | `dir` (wildcards, `~`) |
+| `before` | Enter on a typed command | `command` (regex), `host`, `group` |
+
+Actions: `run` (shell command with `DAMAST_*` variables), `type` (text typed into the terminal, after
+login for SSH), `notify`, `push` (`pushover`, `gotify`, `ntfy`, `webhook`), `highlight`, `tab_color`,
+`confirm` (for `before`: J runs, N/Enter/Esc cancels). Placeholders: `{command} {exit} {duration}
+{host} {group} {dir} {line}`. Push tokens can come from a file (`token_file`) or a variable (`token_env`).
+
+```toml
+[[hook]]
+name = "Careful on customer servers"
+on = "before"
+group = "Kunden"
+command = '(^|\s)(rm\s+-rf|reboot|shutdown)'
+```
 
 ## Images
 
@@ -188,7 +219,7 @@ chmod 600 ~/.ssh/key
 - ~~v0.6 Command palette, search, notifications, session restore~~ done
 - ~~v0.7 Drop-down mode~~ done
 - ~~v0.8 Images (Kitty, Sixel, iTerm2)~~ done
-- v0.9 Hooks
+- ~~v0.9 Hooks~~ done
 - v0.10 AI assistance (Ollama, Claude, OpenAI, GitHub Models)
 
 ## Credits

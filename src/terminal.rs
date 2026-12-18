@@ -39,6 +39,8 @@ pub enum Notice {
     Notification { title: Option<String>, body: String },
     /// Antwort an das Programm (Kitty-Grafik, Geräteattribute)
     Reply(Vec<u8>),
+    /// Eine Ausgabezeile passt auf einen Ausgabe-Hook (Generation, Hook, Zeile)
+    OutputMatch { generation: u64, hook: usize, line: String },
 }
 
 /// Meldung mit ID der Sitzung.
@@ -282,6 +284,51 @@ impl Terminal {
         }
         let target = (screen / 2 - line).clamp(0, term.grid().history_size() as i32);
         term.scroll_display(Scroll::Delta(target - offset));
+    }
+
+    /// Getippter Befehl: mit Shell-Integration nur die Eingabe hinter dem Prompt,
+    /// sonst die ganze Zeile mit dem Cursor (z. B. per SSH).
+    pub fn typed_command(&self) -> String {
+        let (integrated, at_prompt, prompt) = {
+            let shell = self.shell();
+            (shell.integrated, shell.prompt_active, shell.current)
+        };
+        if integrated && at_prompt {
+            let term = self.term.lock();
+            if let Some(start) = blocks::input_start(&*term, prompt) {
+                let text: String = blocks::input_cells(&*term, start).into_iter().map(|(_, c)| c).collect();
+                return text.trim().to_string();
+            }
+        }
+        self.current_line_text()
+    }
+
+    /// Text der Zeile mit dem Cursor, mit umbrochenen Zeilen davor (für "before"-Hooks).
+    pub fn current_line_text(&self) -> String {
+        let term = self.term.lock();
+        let cursor = term.grid().cursor.point.line;
+        let columns = term.columns();
+        let wraps = |line: Line| {
+            let row = &term.grid()[line];
+            row[Column(columns.saturating_sub(1))].flags.contains(term::cell::Flags::WRAPLINE)
+        };
+        let mut start = cursor;
+        while start.0 > blocks::topmost_line(&*term) && wraps(start - 1) {
+            start -= 1;
+        }
+        let mut text = String::new();
+        let mut line = start;
+        while line <= cursor {
+            let row = &term.grid()[line];
+            for column in 0..columns {
+                let cell = &row[Column(column)];
+                if !cell.flags.contains(term::cell::Flags::WIDE_CHAR_SPACER) {
+                    text.push(if cell.c == '\0' { ' ' } else { cell.c });
+                }
+            }
+            line += 1;
+        }
+        text.trim().to_string()
     }
 
     /// Seit wann die Sitzung läuft

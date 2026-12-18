@@ -223,6 +223,7 @@ impl MarkingPty {
             pending_out: Vec::new(),
             kitty_chunks: None,
             iterm_parts: None,
+            line: LineScanner::default(),
         };
         Ok(Self { inner: pty, reader })
     }
@@ -287,6 +288,87 @@ pub struct MarkReader {
     kitty_chunks: Option<KittyChunks>,
     /// iTerm2: Bild in mehreren Teilen (MultipartFile/FilePart/FileEnd)
     iterm_parts: Option<(String, Vec<u8>)>,
+    /// Sichtbarer Text der aktuellen Zeile (für Ausgabe-Hooks)
+    line: LineScanner,
+}
+
+/// Sammelt sichtbaren Text Zeile für Zeile (Steuersequenzen werden übersprungen).
+#[derive(Default)]
+struct LineScanner {
+    text: String,
+    /// 0 = Text, 1 = nach ESC, 2 = CSI, 3 = OSC/DCS/APC (bis BEL oder ESC \\)
+    state: u8,
+    pending: Vec<u8>,
+    /// Prompt oder getippte Eingabe (Shell-Integration): diese Zeilen sind keine Ausgabe
+    in_prompt: bool,
+}
+
+impl LineScanner {
+    /// Gibt fertige Ausgabezeilen zurück (Prompt- und Eingabezeilen nicht).
+    fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
+        let in_prompt = self.in_prompt;
+        let lines = self.scan(bytes);
+        if in_prompt { Vec::new() } else { lines }
+    }
+
+    fn scan(&mut self, bytes: &[u8]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for &b in bytes {
+            match self.state {
+                0 => match b {
+                    0x1b => self.state = 1,
+                    b'\n' => {
+                        self.flush_pending();
+                        lines.push(std::mem::take(&mut self.text));
+                    }
+                    b'\r' => {}
+                    0x08 => {
+                        self.text.pop();
+                    }
+                    _ if b < 0x20 => {}
+                    _ => {
+                        self.pending.push(b);
+                        if self.text.len() + self.pending.len() > 4096 {
+                            self.pending.clear();
+                        }
+                    }
+                },
+                1 => {
+                    self.state = match b {
+                        b'[' => 2,
+                        b']' | b'P' | b'_' | b'^' | b'X' => 3,
+                        _ => 0,
+                    }
+                }
+                2 => {
+                    if (0x40..=0x7e).contains(&b) {
+                        self.state = 0;
+                    }
+                }
+                _ => {
+                    if b == 0x07 {
+                        self.state = 0;
+                    } else if b == 0x1b {
+                        // ESC \\ beendet die Sequenz; das "\\" wird im Zustand 1 übersprungen
+                        self.state = 1;
+                    }
+                }
+            }
+            if self.state == 0 && b >= 0x20 && b != 0x7f {
+                // Mehrbyte-Zeichen erst als Ganzes übernehmen
+                if let Ok(text) = std::str::from_utf8(&self.pending) {
+                    self.text.push_str(text);
+                    self.pending.clear();
+                }
+            }
+        }
+        lines
+    }
+
+    fn flush_pending(&mut self) {
+        self.text.push_str(&String::from_utf8_lossy(&self.pending));
+        self.pending.clear();
+    }
 }
 
 /// Kitty-Bild, das in Teilen ankommt.
@@ -489,9 +571,11 @@ impl MarkReader {
                 continue;
             }
             let Some(esc) = input[i..].iter().position(|b| *b == 0x1b) else {
+                self.scan_output(&input[i..]);
                 out.extend_from_slice(&input[i..]);
                 break;
             };
+            self.scan_output(&input[i..i + esc]);
             out.extend_from_slice(&input[i..i + esc]);
             i += esc;
             match classify(&input[i..]) {
@@ -508,12 +592,29 @@ impl MarkReader {
                     break;
                 }
                 Found::Nothing => {
+                    self.scan_output(b"\x1b");
                     out.push(0x1b);
                     i += 1;
                 }
             }
         }
         out
+    }
+
+    /// Ausgabe-Hooks: sichtbaren Text Zeile für Zeile prüfen.
+    fn scan_output(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() || !crate::hooks::watching_output() {
+            return;
+        }
+        for line in self.line.feed(bytes) {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            for (generation, hook) in crate::hooks::output_matches(line) {
+                self.notify(Notice::OutputMatch { generation, hook, line: line.chars().take(500).collect() });
+            }
+        }
     }
 
     /// Eine Sequenz ist vollständig: auswerten und Ersatz ausgeben.
@@ -727,6 +828,7 @@ impl MarkReader {
         match body.chars().next() {
             // Prompt beginnt
             Some('A') => {
+                self.line.in_prompt = true;
                 close_output(&mut state, &mut replacement);
                 let id = state.new_prompt();
                 state.prompt_active = false;
@@ -746,6 +848,10 @@ impl MarkReader {
             }
             // Befehl startet, Ausgabe beginnt
             Some('C') => {
+                // Die Zeile mit dem getippten Befehl ist schon durch, was jetzt kommt, ist Ausgabe
+                self.line.text.clear();
+                self.line.pending.clear();
+                self.line.in_prompt = false;
                 state.prompt_active = false;
                 let id = state.current;
                 state.blocks.entry(id).or_default().started = Some(Instant::now());
@@ -859,6 +965,7 @@ mod tests {
             pending_out: Vec::new(),
             kitty_chunks: None,
             iterm_parts: None,
+            line: LineScanner::default(),
         };
         (reader, images)
     }
@@ -915,6 +1022,14 @@ mod tests {
         let out = reader.translate(input.as_bytes());
         assert!(String::from_utf8_lossy(&out).contains("dmst-i-"));
         assert_eq!(images.lock().unwrap().images.len(), 1);
+    }
+
+    #[test]
+    fn scans_lines() {
+        let mut scanner = LineScanner::default();
+        let lines = scanner.feed(b"\x1b[31mERROR\x1b[0m: Datei \xc3\xa4\r\nzweite \x1b]8;;x\x1b\\Zeile");
+        assert_eq!(lines, vec!["ERROR: Datei ä".to_string()]);
+        assert_eq!(scanner.feed(b"\n"), vec!["zweite Zeile".to_string()]);
     }
 
     #[test]

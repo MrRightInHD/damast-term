@@ -27,6 +27,7 @@ pub enum Command {
     DropdownQuit,
     DropdownSetup,
     DropdownAutostart,
+    EditHooks,
 }
 
 #[derive(Debug, Clone)]
