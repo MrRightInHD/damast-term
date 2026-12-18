@@ -23,6 +23,7 @@ use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks;
+use crate::graphics::{ImageStore, SharedImages};
 use crate::shell::{self, MarkingPty, SharedState, ShellState};
 
 /// Meldungen einer Terminal-Sitzung an die App.
@@ -36,6 +37,8 @@ pub enum Notice {
     CommandFinished { command: Option<String>, exit: i32, duration: Duration },
     /// Meldung eines Programms (OSC 9 / OSC 777)
     Notification { title: Option<String>, body: String },
+    /// Antwort an das Programm (Kitty-Grafik, Geräteattribute)
+    Reply(Vec<u8>),
 }
 
 /// Meldung mit ID der Sitzung.
@@ -102,6 +105,8 @@ pub struct Options {
     pub shell: String,
     /// Shell-Integration laden (Blöcke, Highlighting, Vorschläge, Prompt-Stile)
     pub integration: bool,
+    /// Obergrenze für Bilder im Speicher (MB)
+    pub image_memory_mb: usize,
 }
 
 impl Options {
@@ -132,6 +137,7 @@ pub struct Terminal {
     /// Markierter Befehlsblock (Nummer des Prompts)
     selected_block: Cell<Option<u64>>,
     started: std::time::Instant,
+    images: SharedImages,
 }
 
 impl Terminal {
@@ -168,7 +174,14 @@ impl Terminal {
         let shell_state: SharedState = Arc::new(Mutex::new(ShellState::default()));
 
         let config = opts.term_config();
-        let pty = MarkingPty::new(tty::new(&options, size.into(), id)?, shell_state.clone(), id, sender)?;
+        let images: SharedImages = Arc::new(Mutex::new(ImageStore::new(opts.image_memory_mb)));
+        {
+            let mut store = images.lock().unwrap();
+            store.cell = (size.cell_width, size.cell_height);
+            (store.columns, store.lines) = (size.columns, size.lines);
+        }
+        let pty =
+            MarkingPty::new(tty::new(&options, size.into(), id)?, shell_state.clone(), images.clone(), id, sender)?;
         let child_pid = pty.child_pid();
         let term = Arc::new(FairMutex::new(Term::new(config, &size, proxy.clone())));
 
@@ -186,6 +199,7 @@ impl Terminal {
             shell: shell_state,
             selected_block: Cell::new(None),
             started: std::time::Instant::now(),
+            images,
         })
     }
 
@@ -202,6 +216,38 @@ impl Terminal {
     /// Übernimmt geänderte Einstellungen (Verlauf, Cursor) aus der Config.
     pub fn apply_options(&self, opts: &Options) {
         self.term.lock().set_options(opts.term_config());
+        self.images.lock().unwrap().set_limit(opts.image_memory_mb);
+    }
+
+    /// Bilder dieser Sitzung (Kitty, Sixel, iTerm2)
+    pub fn images(&self) -> std::sync::MutexGuard<'_, ImageStore> {
+        self.images.lock().unwrap()
+    }
+
+    /// Bilder, deren Platzhalter nicht mehr im Raster stehen (gelöscht oder aus dem
+    /// Verlauf gefallen), aus dem Speicher entfernen.
+    pub fn prune_images(&self) {
+        if self.images.lock().unwrap().images.is_empty() {
+            return;
+        }
+        let mut alive = std::collections::HashSet::new();
+        {
+            let term = self.term.lock();
+            let top = blocks::topmost_line(&*term);
+            let bottom = blocks::bottommost_line(&*term);
+            let columns = term.columns();
+            for line in top..=bottom {
+                let row = &term.grid()[Line(line)];
+                for column in 0..columns {
+                    if let Some(link) = row[Column(column)].hyperlink()
+                        && let Some((image, _)) = crate::graphics::parse_link(link.id())
+                    {
+                        alive.insert(image);
+                    }
+                }
+            }
+        }
+        self.images.lock().unwrap().retain_visible(&alive);
     }
 
     /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.
@@ -306,6 +352,11 @@ impl Terminal {
         }
         crate::debug_log!("Sitzung {}: {} x {} Zeichen", self.id, size.columns, size.lines);
         self.size.set(size);
+        {
+            let mut images = self.images.lock().unwrap();
+            images.cell = (size.cell_width, size.cell_height);
+            (images.columns, images.lines) = (size.columns, size.lines);
+        }
         let mut notifier = Notifier(self.notifier.0.clone());
         notifier.on_resize(size.into());
         self.term.lock().resize(size);

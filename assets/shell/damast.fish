@@ -8,6 +8,13 @@ set -g _damast_loaded 1
 
 printf '\e]6973;shell;fish\a'
 
+# "damast show bild.png" usw., auch wenn Damast nicht im PATH liegt
+if set -q DAMAST_BIN; and not command -q damast
+    function damast
+        $DAMAST_BIN $argv
+    end
+end
+
 function _damast_preexec --on-event fish_preexec
     set -l encoded ""
     if command -q base64

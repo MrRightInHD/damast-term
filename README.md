@@ -52,6 +52,10 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 - Drop-down mode (like Yakuake/Guake): a separate instance that slides in at the top of the
   screen with one key and keeps running in the background while hidden
 
+- Images in the terminal: Kitty graphics protocol, Sixel and iTerm2 inline images
+  (works with `chafa`, `timg`, `img2sixel`, `yazi`, `fastfetch` …, also over SSH),
+  animated GIFs, images scroll with the text. `damast show picture.png` shows an image directly.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -107,8 +111,25 @@ Changes apply immediately when the file is saved.
 | `dropdown_height` | `0.45` | Drop-down height as a share of the screen (0.1–1.0) |
 | `dropdown_width` | `1.0` | Drop-down width as a share of the screen (0.2–1.0) |
 | `dropdown_hide_on_blur` | `false` | Hide the drop-down when another window is clicked |
+| `image_memory_mb` | `256` | Memory for images per pane (MB), oldest images are dropped first |
 
 Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
+
+## Images
+
+Programs can show images in Damast using the Kitty graphics protocol, Sixel or the iTerm2
+inline image format. Damast answers the usual detection queries, so most tools pick a protocol
+on their own. Images are part of the text: they scroll with it and disappear with `clear`.
+
+```
+damast show picture.png                # PNG, JPEG, GIF (animated), WebP, BMP
+damast show photo.jpg --width=60       # 60 columns wide (also 400px or 50%)
+chafa -f kitty picture.png             # or -f sixels
+```
+
+`damast show` works in every Damast shell, even if Damast is not in your PATH.
+Images use at most `image_memory_mb` (default 256 MB) per pane; the oldest ones are dropped first.
+Not supported yet: Kitty animation frames and Unicode placeholders (used by some tools inside tmux).
 
 ## Drop-down mode
 
@@ -166,6 +187,9 @@ chmod 600 ~/.ssh/key
 - ~~v0.5 SSH manager based on `~/.ssh/config`~~ done
 - ~~v0.6 Command palette, search, notifications, session restore~~ done
 - ~~v0.7 Drop-down mode~~ done
+- ~~v0.8 Images (Kitty, Sixel, iTerm2)~~ done
+- v0.9 Hooks
+- v0.10 AI assistance (Ollama, Claude, OpenAI, GitHub Models)
 
 ## Credits
 

@@ -8,6 +8,19 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.8.0
+
+- Bilder im Terminal: Kitty-Grafikprotokoll (direkt, Datei, temporäre Datei; PNG und Rohdaten,
+  zlib-komprimiert, in Teilen), Sixel und iTerm2-Inline-Bilder (auch in Teilen). Funktioniert mit
+  chafa, timg, img2sixel, yazi, fastfetch usw., auch über SSH.
+- Bilder sitzen im Text, scrollen mit und verschwinden mit clear. Animierte GIFs laufen.
+- Damast antwortet auf Kitty-Abfragen und meldet in den Geräteattributen Sixel, damit Programme
+  die Bildunterstützung erkennen
+- `damast show BILD` zeigt PNG, JPEG, GIF, WebP und BMP an (--width/--height in Zellen, px oder %).
+  In jeder Damast-Shell verfügbar, auch wenn Damast nicht im PATH liegt.
+- Speichergrenze für Bilder pro Bereich: image_memory_mb (Standard 256), älteste Bilder fallen zuerst heraus
+- Große Sequenzen werden stückweise eingesammelt, normale Textausgabe bleibt so schnell wie vorher
+
 ## 0.7.2
 
 - Drop-down war nach dem Wieder-Einblenden leer (keine Schrift): iced baute beim Schließen des letzten

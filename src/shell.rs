@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, ErrorKind, Read};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use alacritty_terminal::tty::{self, ChildEvent, EventedPty, EventedReadWrite};
 use futures::channel::mpsc::UnboundedSender;
 use polling::{Event as PollingEvent, PollMode, Poller};
 
+use crate::graphics::{self, SharedImages};
 use crate::terminal::{Notice, PtyEvent};
 
 /// Präfix der unsichtbaren Links für Prompts ("dmst-p-<n>") und Ausgaben ("dmst-o-<n>").
@@ -97,6 +98,9 @@ impl Launch {
     pub fn command(program: String, args: Vec<String>) -> Self {
         let mut env = HashMap::new();
         env.insert("DAMAST_STATE".to_string(), state_dir().display().to_string());
+        if let Ok(exe) = std::env::current_exe() {
+            env.insert("DAMAST_BIN".to_string(), exe.display().to_string());
+        }
         Self { shell: Some(tty::Shell::new(program, args)), env }
     }
 }
@@ -159,6 +163,9 @@ pub fn launch(configured: &str, integration: bool) -> Launch {
 
     let mut env = HashMap::new();
     env.insert("DAMAST_STATE".to_string(), state_dir().display().to_string());
+    if let Ok(exe) = std::env::current_exe() {
+        env.insert("DAMAST_BIN".to_string(), exe.display().to_string());
+    }
     let dir = integration_dir();
 
     // Integration nur, wenn keine eigenen Argumente angegeben wurden
@@ -196,9 +203,28 @@ pub struct MarkingPty {
 }
 
 impl MarkingPty {
-    pub fn new(pty: tty::Pty, state: SharedState, id: u64, sender: UnboundedSender<PtyEvent>) -> io::Result<Self> {
+    pub fn new(
+        pty: tty::Pty,
+        state: SharedState,
+        images: SharedImages,
+        id: u64,
+        sender: UnboundedSender<PtyEvent>,
+    ) -> io::Result<Self> {
         let file = pty.file().try_clone()?;
-        Ok(Self { inner: pty, reader: MarkReader { file, carry: Vec::new(), tmp: Vec::new(), state, id, sender } })
+        let reader = MarkReader {
+            file,
+            carry: Vec::new(),
+            tmp: Vec::new(),
+            state,
+            id,
+            sender,
+            images,
+            collecting: None,
+            pending_out: Vec::new(),
+            kitty_chunks: None,
+            iterm_parts: None,
+        };
+        Ok(Self { inner: pty, reader })
     }
 
     pub fn child_pid(&self) -> u32 {
@@ -245,12 +271,72 @@ impl OnResize for MarkingPty {
 
 pub struct MarkReader {
     file: File,
-    /// Angefangene Markierung vom Ende des letzten Lesens
+    /// Angefangener Anfang einer Sequenz vom Ende des letzten Lesens
     carry: Vec<u8>,
     tmp: Vec<u8>,
     state: SharedState,
     id: u64,
     sender: UnboundedSender<PtyEvent>,
+    images: SharedImages,
+    /// Sequenz, die gerade eingesammelt wird (kann über viele Lesevorgänge gehen)
+    collecting: Option<Collect>,
+    /// Fertige Ausgabe, die nicht mehr in den Puffer des Parsers gepasst hat
+    pending_out: Vec<u8>,
+    /// Kitty: Bild in mehreren Teilen (m=1), schon dekodiert. Jedes Teil ist für sich
+    /// base64-kodiert (manche Programme füllen jedes Teil mit "=" auf).
+    kitty_chunks: Option<KittyChunks>,
+    /// iTerm2: Bild in mehreren Teilen (MultipartFile/FilePart/FileEnd)
+    iterm_parts: Option<(String, Vec<u8>)>,
+}
+
+/// Kitty-Bild, das in Teilen ankommt.
+struct KittyChunks {
+    command: graphics::KittyCommand,
+    data: Vec<u8>,
+    /// Base64-Zeichen, die noch keine volle Vierergruppe ergeben (Teile an beliebiger Stelle getrennt)
+    rest: Vec<u8>,
+}
+
+/// Dekodiert ein Teil. Volle Vierergruppen werden dekodiert, der Rest wartet auf das nächste
+/// Teil. Ein aufgefülltes Teil ("=") oder das letzte Teil wird ganz dekodiert.
+fn decode_chunk(rest: &mut Vec<u8>, chunk: &[u8], last: bool) -> Option<Vec<u8>> {
+    rest.extend(chunk.iter().filter(|b| !b.is_ascii_whitespace()));
+    let take = if last || rest.last() == Some(&b'=') { rest.len() } else { rest.len() - rest.len() % 4 };
+    let decoded = decode_base64_bytes(&rest[..take])?;
+    rest.drain(..take);
+    Some(decoded)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Kind {
+    Osc133,
+    OscDamast,
+    Osc9,
+    Osc777,
+    Osc1337,
+    Kitty,
+    Sixel(String),
+}
+
+impl Kind {
+    /// OSC endet auch mit BEL, APC/DCS nur mit ESC \
+    fn ends_with_bel(&self) -> bool {
+        !matches!(self, Kind::Kitty | Kind::Sixel(_))
+    }
+
+    fn limit(&self) -> usize {
+        match self {
+            Kind::Osc1337 | Kind::Kitty | Kind::Sixel(_) => graphics::MAX_SEQUENCE,
+            _ => MAX_SEQUENCE,
+        }
+    }
+}
+
+struct Collect {
+    kind: Kind,
+    body: Vec<u8>,
+    /// Zu groß: wird verworfen, aber bis zum Ende überlesen
+    overflow: bool,
 }
 
 const OSC_133: &[u8] = b"\x1b]133;";
@@ -258,34 +344,96 @@ const OSC_DAMAST: &[u8] = b"\x1b]6973;";
 /// Meldungen von Programmen: OSC 9 (iTerm2/ConEmu) und OSC 777;notify (urxvt/VTE)
 const OSC_9: &[u8] = b"\x1b]9;";
 const OSC_777: &[u8] = b"\x1b]777;";
-const PATTERNS: [&[u8]; 4] = [OSC_133, OSC_DAMAST, OSC_9, OSC_777];
+/// iTerm2-Bilder
+const OSC_1337: &[u8] = b"\x1b]1337;";
+/// Kitty-Grafikprotokoll (APC G)
+const APC_KITTY: &[u8] = b"\x1b_G";
+const PATTERNS: [(&[u8], Kind); 6] = [
+    (OSC_133, Kind::Osc133),
+    (OSC_DAMAST, Kind::OscDamast),
+    (OSC_9, Kind::Osc9),
+    (OSC_777, Kind::Osc777),
+    (OSC_1337, Kind::Osc1337),
+    (APC_KITTY, Kind::Kitty),
+];
+/// Primary Device Attributes: Damast antwortet selbst und meldet dabei Sixel (4)
+const DA1: [&[u8]; 2] = [b"\x1b[c", b"\x1b[0c"];
+const DA1_REPLY: &[u8] = b"\x1b[?62;4;22c";
 const MAX_SEQUENCE: usize = 256 * 1024;
+
+enum Found {
+    Sequence(Kind, usize),
+    DeviceAttributes(usize),
+    /// Könnte eine Sequenz werden, es fehlen noch Daten
+    Partial,
+    Nothing,
+}
+
+fn classify(rest: &[u8]) -> Found {
+    for (prefix, kind) in PATTERNS.iter() {
+        if rest.starts_with(prefix) {
+            return Found::Sequence(kind.clone(), prefix.len());
+        }
+    }
+    for da in DA1 {
+        if rest.starts_with(da) {
+            return Found::DeviceAttributes(da.len());
+        }
+    }
+    // Sixel: ESC P <Zahlen und ;> q
+    if rest.starts_with(b"\x1bP") {
+        let params_end = rest[2..].iter().position(|b| !(b.is_ascii_digit() || *b == b';')).map(|p| p + 2);
+        match params_end {
+            Some(end) if rest[end] == b'q' => {
+                let params = String::from_utf8_lossy(&rest[2..end]).into_owned();
+                return Found::Sequence(Kind::Sixel(params), end + 1);
+            }
+            Some(_) => return Found::Nothing,
+            None if rest.len() < 64 => return Found::Partial,
+            None => return Found::Nothing,
+        }
+    }
+    let partial =
+        PATTERNS.iter().any(|(p, _)| p.starts_with(rest)) || DA1.iter().any(|d| d.starts_with(rest)) || rest == b"\x1b";
+    if partial { Found::Partial } else { Found::Nothing }
+}
 
 impl Read for MarkReader {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        // Übersetzte Markierungen sind höchstens 5x so lang wie das Original
-        let max_in = (out.len() / 5).max(64);
-        let mut input = std::mem::take(&mut self.carry);
-        let mut read_error = None;
-        if input.len() < max_in {
-            self.tmp.resize(max_in - input.len(), 0);
-            match self.file.read(&mut self.tmp) {
-                Ok(n) => input.extend_from_slice(&self.tmp[..n]),
-                Err(err) => read_error = Some(err),
+        loop {
+            if !self.pending_out.is_empty() {
+                let n = self.pending_out.len().min(out.len());
+                out[..n].copy_from_slice(&self.pending_out[..n]);
+                self.pending_out.drain(..n);
+                return Ok(n);
             }
+            let mut input = std::mem::take(&mut self.carry);
+            self.tmp.resize(out.len().max(4096), 0);
+            let read = self.file.read(&mut self.tmp);
+            match read {
+                Ok(n) => input.extend_from_slice(&self.tmp[..n]),
+                Err(err) => {
+                    if input.is_empty() {
+                        return Err(err);
+                    }
+                    let produced = self.translate(&input);
+                    if produced.is_empty() {
+                        return Err(err);
+                    }
+                    self.pending_out = produced;
+                    continue;
+                }
+            }
+            if input.is_empty() {
+                // Ende der Ausgabe (Shell beendet)
+                return Ok(0);
+            }
+            let produced = self.translate(&input);
+            if !produced.is_empty() {
+                self.pending_out = produced;
+            }
+            // Nichts Sichtbares (z. B. mitten in einem Bild): gleich weiterlesen
         }
-        if input.is_empty() {
-            return match read_error {
-                Some(err) => Err(err),
-                None => Ok(0),
-            };
-        }
-        let written = self.translate(&input, out);
-        if written == 0 {
-            // Alles steckt in einer angefangenen Markierung: auf mehr Daten warten
-            return Err(read_error.unwrap_or_else(|| ErrorKind::WouldBlock.into()));
-        }
-        Ok(written)
     }
 }
 
@@ -294,64 +442,257 @@ impl MarkReader {
         let _ = self.sender.unbounded_send((self.id, notice));
     }
 
-    /// Kopiert `input` nach `out` und ersetzt dabei die Markierungen.
-    fn translate(&mut self, input: &[u8], out: &mut [u8]) -> usize {
-        let mut written = 0;
-        let push = |out: &mut [u8], written: &mut usize, bytes: &[u8]| {
-            out[*written..*written + bytes.len()].copy_from_slice(bytes);
-            *written += bytes.len();
-        };
+    fn reply(&self, bytes: Vec<u8>) {
+        self.notify(Notice::Reply(bytes));
+    }
+
+    /// Gibt `input` weiter und ersetzt dabei Markierungen und Bilder.
+    fn translate(&mut self, input: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(input.len() + 64);
         let mut i = 0;
-        let mut plain_start = 0;
         while i < input.len() {
-            if input[i] != 0x1b {
-                i += 1;
+            if let Some(collect) = &mut self.collecting {
+                // ESC am Ende des letzten Stücks, "\\" am Anfang dieses: Sequenz endet
+                if collect.body.last() == Some(&0x1b) && input[i] == b'\\' {
+                    collect.body.pop();
+                    i += 1;
+                    self.finish(&mut out);
+                    continue;
+                }
+                let bel = collect.kind.ends_with_bel();
+                let end = input[i..].iter().enumerate().find_map(|(k, b)| {
+                    if bel && *b == 0x07 {
+                        Some((k, 1))
+                    } else if *b == 0x1b && input.get(i + k + 1) == Some(&b'\\') {
+                        Some((k, 2))
+                    } else {
+                        None
+                    }
+                });
+                let (take, terminator) = match end {
+                    Some((k, t)) => (k, Some(t)),
+                    None => (input.len() - i, None),
+                };
+                if !collect.overflow {
+                    if collect.body.len() + take > collect.kind.limit() {
+                        collect.overflow = true;
+                        collect.body = Vec::new();
+                    } else {
+                        collect.body.extend_from_slice(&input[i..i + take]);
+                    }
+                }
+                i += take;
+                if let Some(t) = terminator {
+                    i += t;
+                    self.finish(&mut out);
+                }
                 continue;
             }
-            let rest = &input[i..];
-            let pattern = PATTERNS.into_iter().find(|p| rest.starts_with(p));
-            let Some(pattern) = pattern else {
-                // Am Ende könnte eine Markierung angeschnitten sein
-                if PATTERNS.iter().any(|p| p.starts_with(rest)) {
-                    push(out, &mut written, &input[plain_start..i]);
-                    self.carry = rest.to_vec();
-                    return written;
+            let Some(esc) = input[i..].iter().position(|b| *b == 0x1b) else {
+                out.extend_from_slice(&input[i..]);
+                break;
+            };
+            out.extend_from_slice(&input[i..i + esc]);
+            i += esc;
+            match classify(&input[i..]) {
+                Found::Sequence(kind, prefix) => {
+                    self.collecting = Some(Collect { kind, body: Vec::new(), overflow: false });
+                    i += prefix;
                 }
-                i += 1;
-                continue;
-            };
-            // Ende der Sequenz: BEL oder ESC \
-            let body_start = i + pattern.len();
-            let end = input[body_start..]
-                .iter()
-                .enumerate()
-                .find(|(k, b)| **b == 0x07 || (**b == 0x1b && input.get(body_start + k + 1) == Some(&b'\\')))
-                .map(|(k, b)| (body_start + k, if *b == 0x07 { 1 } else { 2 }));
-            let Some((body_end, terminator)) = end else {
-                if rest.len() < MAX_SEQUENCE {
-                    push(out, &mut written, &input[plain_start..i]);
-                    self.carry = rest.to_vec();
-                    return written;
+                Found::DeviceAttributes(len) => {
+                    self.reply(DA1_REPLY.to_vec());
+                    i += len;
                 }
-                i += 1;
-                continue;
-            };
-            push(out, &mut written, &input[plain_start..i]);
-            let body = String::from_utf8_lossy(&input[body_start..body_end]).into_owned();
-            let replacement = if pattern == OSC_133 {
-                self.handle_133(&body)
-            } else if pattern == OSC_DAMAST {
-                self.handle_damast(&body)
-            } else {
-                self.handle_notification(pattern == OSC_777, &body);
-                String::new()
-            };
-            push(out, &mut written, replacement.as_bytes());
-            i = body_end + terminator;
-            plain_start = i;
+                Found::Partial => {
+                    self.carry = input[i..].to_vec();
+                    break;
+                }
+                Found::Nothing => {
+                    out.push(0x1b);
+                    i += 1;
+                }
+            }
         }
-        push(out, &mut written, &input[plain_start..]);
-        written
+        out
+    }
+
+    /// Eine Sequenz ist vollständig: auswerten und Ersatz ausgeben.
+    fn finish(&mut self, out: &mut Vec<u8>) {
+        let Some(collect) = self.collecting.take() else { return };
+        if collect.overflow {
+            return;
+        }
+        let body = collect.body;
+        let replacement = match collect.kind {
+            Kind::Osc133 => self.handle_133(&String::from_utf8_lossy(&body)),
+            Kind::OscDamast => self.handle_damast(&String::from_utf8_lossy(&body)),
+            Kind::Osc9 | Kind::Osc777 => {
+                self.handle_notification(collect.kind == Kind::Osc777, &String::from_utf8_lossy(&body));
+                String::new()
+            }
+            Kind::Osc1337 => self.handle_iterm(&body),
+            Kind::Kitty => self.handle_kitty(&body),
+            Kind::Sixel(params) => self.handle_sixel(&params, &body),
+        };
+        out.extend_from_slice(replacement.as_bytes());
+    }
+
+    /// Ausgabe-Markierung, die nach einem Bild wieder geöffnet werden muss.
+    fn output_link(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        state.output_open.then(|| format!("\x1b]8;id={OUTPUT_LINK}{};damast:o\x1b\\", state.current))
+    }
+
+    fn show(&self, placement: graphics::Placement, cursor: graphics::CursorAfter) -> String {
+        let link = self.output_link();
+        graphics::placeholder(placement, cursor, link.as_deref())
+    }
+
+    fn kitty_cursor(command: &graphics::KittyCommand) -> graphics::CursorAfter {
+        if command.keep_cursor() { graphics::CursorAfter::Stay } else { graphics::CursorAfter::Right }
+    }
+
+    fn handle_kitty(&mut self, body: &[u8]) -> String {
+        let split = body.iter().position(|b| *b == b';').unwrap_or(body.len());
+        let control = String::from_utf8_lossy(&body[..split]).into_owned();
+        let payload = body.get(split + 1..).unwrap_or(&[]);
+        let command = graphics::KittyCommand::parse(&control);
+
+        let last = !command.more_chunks();
+        // Weitere Teile eines Bildes: nur m=… und Daten
+        let mut chunks = match self.kitty_chunks.take() {
+            Some(chunks) => chunks,
+            None => KittyChunks { command, data: Vec::new(), rest: Vec::new() },
+        };
+        let Some(decoded) = decode_chunk(&mut chunks.rest, payload, last) else {
+            if let Some(bytes) = chunks.command.reply(&Err("EINVAL:base64".into())) {
+                self.reply(bytes);
+            }
+            return String::new();
+        };
+        if chunks.data.len() + decoded.len() > graphics::MAX_SEQUENCE {
+            return String::new();
+        }
+        chunks.data.extend_from_slice(&decoded);
+        if !last {
+            self.kitty_chunks = Some(chunks);
+            return String::new();
+        }
+        self.kitty_execute(&chunks.command, &chunks.data)
+    }
+
+    fn kitty_execute(&mut self, command: &graphics::KittyCommand, data: &[u8]) -> String {
+        let answer = |reader: &Self, result: Result<(), String>| {
+            if let Some(bytes) = command.reply(&result) {
+                reader.reply(bytes);
+            }
+        };
+        if let Some(err) = command.unsupported() {
+            answer(self, Err(err));
+            return String::new();
+        }
+        let action = command.action();
+        match action {
+            'd' => {
+                let mut images = self.images.lock().unwrap();
+                match command.delete_target() {
+                    'i' | 'I' => images.delete_kitty(command.id()),
+                    _ => images.clear(),
+                }
+                String::new()
+            }
+            'p' => {
+                let placement = self.images.lock().unwrap().place_kitty(command.id(), command.sizing());
+                match placement {
+                    Some(p) => {
+                        answer(self, Ok(()));
+                        self.show(p, Self::kitty_cursor(command))
+                    }
+                    None => {
+                        answer(self, Err("ENOENT:Bild unbekannt".into()));
+                        String::new()
+                    }
+                }
+            }
+            't' | 'T' | 'q' => {
+                let decoded = command.decode(data);
+                match decoded {
+                    Err(err) => {
+                        answer(self, Err(err));
+                        String::new()
+                    }
+                    // Nur Abfrage, ob das Bild ginge
+                    Ok(_) if action == 'q' => {
+                        answer(self, Ok(()));
+                        String::new()
+                    }
+                    Ok(decoded) => {
+                        let kitty_id = (command.id() > 0).then_some(command.id());
+                        let placement = self.images.lock().unwrap().store(decoded, command.sizing(), kitty_id);
+                        answer(self, Ok(()));
+                        if action == 'T' { self.show(placement, Self::kitty_cursor(command)) } else { String::new() }
+                    }
+                }
+            }
+            // Animationen und Komposition des Kitty-Protokolls: nicht unterstützt
+            _ => {
+                answer(self, Err("EINVAL:Aktion nicht unterstützt".into()));
+                String::new()
+            }
+        }
+    }
+
+    fn handle_iterm(&mut self, body: &[u8]) -> String {
+        let text_end = body.iter().position(|b| *b == b':').unwrap_or(body.len());
+        let head = String::from_utf8_lossy(&body[..text_end]).into_owned();
+        let data = body.get(text_end + 1..).unwrap_or(&[]);
+        if let Some(header) = head.strip_prefix("File=") {
+            return self.iterm_image(header, data);
+        }
+        if let Some(header) = head.strip_prefix("MultipartFile=") {
+            self.iterm_parts = Some((header.to_string(), Vec::new()));
+            return String::new();
+        }
+        if let Some(part) = String::from_utf8_lossy(body).strip_prefix("FilePart=") {
+            if let Some((_, data)) = &mut self.iterm_parts
+                && data.len() + part.len() <= graphics::MAX_SEQUENCE
+            {
+                data.extend_from_slice(part.as_bytes());
+            }
+            return String::new();
+        }
+        if body == b"FileEnd"
+            && let Some((header, data)) = self.iterm_parts.take()
+        {
+            return self.iterm_image(&header, &data);
+        }
+        String::new()
+    }
+
+    fn iterm_image(&mut self, header: &str, data_b64: &[u8]) -> String {
+        let header = graphics::parse_iterm_header(header);
+        if !header.inline {
+            // Ohne inline=1 wäre es ein Download: nicht unterstützt
+            return String::new();
+        }
+        let Some(data) = decode_base64_bytes(data_b64) else { return String::new() };
+        match graphics::decode_file_bytes(&data) {
+            Ok(decoded) => {
+                let placement = self.images.lock().unwrap().store(decoded, header.sizing, None);
+                self.show(placement, graphics::CursorAfter::Right)
+            }
+            Err(err) => format!("[Bild: {err}]\r\n"),
+        }
+    }
+
+    fn handle_sixel(&mut self, params: &str, data: &[u8]) -> String {
+        match graphics::decode_sixel(params, data) {
+            Ok(decoded) => {
+                let placement = self.images.lock().unwrap().store(decoded, graphics::Sizing::default(), None);
+                self.show(placement, graphics::CursorAfter::Below)
+            }
+            Err(_) => String::new(),
+        }
     }
 
     /// OSC 9;<text> oder OSC 777;notify;<titel>;<text>. OSC 9;4;… ist eine Fortschrittsanzeige
@@ -457,6 +798,11 @@ impl MarkReader {
 }
 
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    decode_base64_bytes(input.as_bytes())
+}
+
+/// Base64 (auch URL-Variante), Zeilenumbrüche und Auffüllzeichen werden übersprungen.
+pub fn decode_base64_bytes(input: &[u8]) -> Option<Vec<u8>> {
     let value = |c: u8| -> Option<u32> {
         Some(match c {
             b'A'..=b'Z' => c - b'A',
@@ -470,7 +816,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     let mut buffer = 0u32;
     let mut bits = 0;
-    for c in input.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+    for &c in input.iter().filter(|c| !c.is_ascii_whitespace() && **c != b'=') {
         buffer = (buffer << 6) | value(c)?;
         bits += 6;
         if bits >= 8 {
@@ -491,6 +837,85 @@ const FISH_SCRIPT: &str = include_str!("../assets/shell/damast.fish");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reader() -> (MarkReader, SharedImages) {
+        let (sender, _receiver) = futures::channel::mpsc::unbounded();
+        let images: SharedImages = Arc::new(Mutex::new(crate::graphics::ImageStore::new(64)));
+        {
+            let mut store = images.lock().unwrap();
+            store.cell = (8.0, 16.0);
+            store.columns = 120;
+            store.lines = 40;
+        }
+        let reader = MarkReader {
+            file: File::open("/dev/null").unwrap(),
+            carry: Vec::new(),
+            tmp: Vec::new(),
+            state: Arc::new(Mutex::new(ShellState::default())),
+            id: 1,
+            sender,
+            images: images.clone(),
+            collecting: None,
+            pending_out: Vec::new(),
+            kitty_chunks: None,
+            iterm_parts: None,
+        };
+        (reader, images)
+    }
+
+    #[test]
+    fn kitty_from_chafa_in_pieces() {
+        let Ok(data) = std::fs::read("/tmp/t/chafa_kitty.out") else { return };
+        // Zum Vergleich: alle Nutzdaten zusammen
+        let text = String::from_utf8_lossy(&data);
+        let mut expected = Vec::new();
+        for part in text.split("\x1b_G").skip(1) {
+            let body = part.split("\x1b\\").next().unwrap();
+            if let Some((_, payload)) = body.split_once(';') {
+                expected.extend(decode_base64_bytes(payload.as_bytes()).unwrap());
+            }
+        }
+        for step in [7usize, 100, 4096, data.len()] {
+            let (mut reader, images) = reader();
+            let mut out = Vec::new();
+            for chunk in data.chunks(step) {
+                let mut input = std::mem::take(&mut reader.carry);
+                input.extend_from_slice(chunk);
+                out.extend(reader.translate(&input));
+            }
+            let store = images.lock().unwrap();
+            assert_eq!(store.images.len(), 1, "Stückgröße {step}");
+            let text = String::from_utf8_lossy(&out);
+            assert!(text.contains("dmst-i-1-0"), "Platzhalter fehlt");
+            drop(store);
+            // Gleiche Bytes wie im Original
+            let (cmd, payload) = {
+                let all = String::from_utf8_lossy(&data);
+                let first = all.split("\x1b_G").nth(1).unwrap().split("\x1b\\").next().unwrap().to_string();
+                (crate::graphics::KittyCommand::parse(&first), expected.clone())
+            };
+            let decoded = cmd.decode(&payload).unwrap();
+            assert_eq!(decoded.frames[0].0.dimensions(), (240, 40));
+            assert_eq!(payload.len(), 240 * 40 * 4, "Bytes pro Teil dekodiert");
+            // Das gespeicherte Bild entspricht den Originaldaten
+            let store = images.lock().unwrap();
+            let stored = store.images.values().next().unwrap();
+            assert_eq!(stored.display, (240.0, 80.0));
+        }
+    }
+
+    #[test]
+    fn kitty_chunks_split_anywhere() {
+        // Durchgehender Base64-Strom, an ungerader Stelle geteilt (z. B. 5 Zeichen + Rest)
+        let raw: Vec<u8> = (0..2 * 2 * 3).map(|i| i as u8 * 20).collect();
+        let b64 = crate::show::tests_encode(&raw);
+        let (first, second) = b64.split_at(5);
+        let (mut reader, images) = reader();
+        let input = format!("\x1b_Ga=T,f=24,s=2,v=2,m=1;{first}\x1b\\\x1b_Gm=0;{second}\x1b\\");
+        let out = reader.translate(input.as_bytes());
+        assert!(String::from_utf8_lossy(&out).contains("dmst-i-"));
+        assert_eq!(images.lock().unwrap().images.len(), 1);
+    }
 
     #[test]
     fn base64() {

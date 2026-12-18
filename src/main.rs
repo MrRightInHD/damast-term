@@ -3,6 +3,7 @@
 mod blocks;
 mod config;
 mod dropdown;
+mod graphics;
 mod highlight;
 mod history;
 mod input;
@@ -12,6 +13,7 @@ mod search;
 mod session;
 mod shell;
 mod shortcuts;
+mod show;
 mod ssh;
 mod sshpanel;
 mod tabbar;
@@ -64,6 +66,10 @@ const SPLIT_WIDTH: f32 = widget::SPLIT_GAP;
 fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
+    // Bilder anzeigen: läuft ohne Fenster
+    if args.first().is_some_and(|a| a == "show") {
+        std::process::exit(show::run(&args[1..]));
+    }
     if has("--version") || has("-V") {
         println!("Damast {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -72,7 +78,7 @@ fn main() -> iced::Result {
         println!(
             "Damast {}\n\n  damast               normales Fenster\n  damast --dropdown    Drop-down-Instanz starten\n  \
              damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
-             Drop-down unsichtbar starten (Autostart)",
+             Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -181,6 +187,8 @@ pub enum Message {
     /// Befehl über den Steuerkanal (damast --toggle)
     Remote(String),
     DismissBanner,
+    /// Takt für animierte Bilder (neu zeichnen)
+    AnimationTick,
     // SSH-Fenster
     SshFilter(String),
     SshMove(i32),
@@ -283,6 +291,8 @@ struct App {
     banner: Option<String>,
     /// Hauptbildschirm laut KDE (für das Drop-down)
     screen: Option<dropdown::Screen>,
+    /// Sekundentakt (zählt mit)
+    ticks: u64,
 }
 
 /// Schriftnamen müssen für die ganze Laufzeit gültig sein.
@@ -333,6 +343,7 @@ impl App {
             monitor: None,
             banner: None,
             screen: None,
+            ticks: 0,
         };
         app.reload_themes();
         let id = app.config.theme.clone();
@@ -354,6 +365,7 @@ impl App {
             cursor_blink: self.config.cursor_blink,
             shell: self.config.shell.clone(),
             integration: self.config.shell_integration,
+            image_memory_mb: self.config.image_memory_mb,
         }
     }
 
@@ -1204,6 +1216,7 @@ impl App {
                 }
             }
             Message::DismissBanner => self.banner = None,
+            Message::AnimationTick => {}
             Message::Input(id, bytes) => {
                 self.blink_on = true;
                 self.last_notified.remove(&id);
@@ -1304,6 +1317,13 @@ impl App {
                 self.search_update(true);
                 self.send_pending_input();
                 self.save_session();
+                // Bilder, die aus dem Verlauf gefallen sind, aus dem Speicher werfen
+                self.ticks = self.ticks.wrapping_add(1);
+                if self.ticks.is_multiple_of(5) {
+                    for terminal in self.terminals.values() {
+                        terminal.prune_images();
+                    }
+                }
             }
             Message::SshFilter(value) => {
                 if let Some(panel) = &mut self.ssh_panel {
@@ -1651,6 +1671,12 @@ impl App {
                 }
                 Task::none()
             }
+            Notice::Reply(bytes) => {
+                if let Some(terminal) = self.terminals.get(&id) {
+                    terminal.write(bytes.clone());
+                }
+                Task::none()
+            }
             Notice::Notification { title, body } => {
                 let hidden = self.mark_tab(id, tabbar::Badge::Bell);
                 if !self.window_focused || hidden {
@@ -1872,6 +1898,14 @@ impl App {
         ];
         if self.is_dropdown() {
             subscriptions.push(Subscription::run(dropdown::listen));
+        }
+        // Animierte Bilder im sichtbaren Tab: regelmäßig neu zeichnen
+        let animated = self.window.is_some()
+            && self.tabs.get(self.active).is_some_and(|tab| {
+                tab.terminal_ids().iter().any(|id| self.terminals.get(id).is_some_and(|t| t.images().has_animation()))
+            });
+        if animated {
+            subscriptions.push(iced::time::every(Duration::from_millis(40)).map(|_| Message::AnimationTick));
         }
         if self.picker.is_some() {
             subscriptions.push(event::listen_with(picker_keys));

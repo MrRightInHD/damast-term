@@ -30,6 +30,7 @@ use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor};
 
 use crate::Message;
 use crate::blocks::{self, Mark};
+use crate::graphics;
 use crate::highlight::{self as hl, Class};
 use crate::history::{self, History};
 use crate::input;
@@ -662,6 +663,8 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         let mut text_run = TextRun::default();
         let mut glyphs: Vec<Glyph> = Vec::new();
         let mut decorations: Vec<(Rectangle, Color)> = Vec::new();
+        // Bilder: oberste sichtbare Platzhalter-Zelle je Bild (Zeile, Spalte, Bildzeile)
+        let mut image_cells: HashMap<u32, (usize, usize, usize)> = HashMap::new();
 
         let flush_bg = |renderer: &mut iced::Renderer, run: &mut Option<(usize, usize, usize, Color)>| {
             if let Some((line, start, end, color)) = run.take() {
@@ -684,6 +687,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
             let width = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
             let x = origin.x + column as f32 * cw;
             let y = origin.y + line as f32 * ch;
+
+            // Platzhalter eines Bildes: erste Zelle merken (Reihenfolge: zeilenweise)
+            if cell.extra.is_some()
+                && let Some(link) = cell.hyperlink()
+                && let Some((image, image_row)) = graphics::parse_link(link.id())
+            {
+                image_cells.entry(image).or_insert((line, column, image_row));
+            }
 
             // Prompts für die Befehlsblöcke merken
             if line < screen_lines {
@@ -823,6 +834,20 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         }
         flush_bg(renderer, &mut bg_run);
         text_run.flush(&mut glyphs);
+
+        // Bilder über dem Hintergrund, unter dem Text (Platzhalter sind Leerzeichen)
+        if !image_cells.is_empty() {
+            let images = self.terminal.images();
+            for (id, (line, column, image_row)) in &image_cells {
+                let Some(image) = images.images.get(id) else { continue };
+                let (w, h) = image.display;
+                let top = origin.y + (*line as f32 - *image_row as f32) * ch;
+                let rect = Rectangle::new(Point::new(origin.x + *column as f32 * cw, top), Size::new(w, h));
+                let mut picture = iced::advanced::image::Image::new(image.current().clone());
+                picture.filter_method = iced::advanced::image::FilterMethod::Linear;
+                <iced::Renderer as iced::advanced::image::Renderer>::draw_image(renderer, picture, rect, bounds);
+            }
+        }
 
         // --- Befehlsblöcke: Streifen links, Plakette mit Exit-Code und Dauer ---
         let cursor_row = point_to_viewport(offset, cursor.point).map(|p| p.line).filter(|l| *l < screen_lines);

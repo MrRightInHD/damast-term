@@ -10,6 +10,11 @@ fi
 [ -r ~/.bashrc ] && . ~/.bashrc
 
 [[ $- == *i* ]] || return 0
+
+# "damast show bild.png" usw., auch wenn Damast nicht im PATH liegt
+if [[ -n $DAMAST_BIN ]] && ! command -v damast >/dev/null 2>&1; then
+  damast() { "$DAMAST_BIN" "$@"; }
+fi
 [[ -n $_DAMAST_LOADED ]] && return 0
 _DAMAST_LOADED=1
 

@@ -41,6 +41,7 @@ pub struct Config {
     pub dropdown_height: f32,
     pub dropdown_width: f32,
     pub dropdown_hide_on_blur: bool,
+    pub image_memory_mb: usize,
 }
 
 impl Default for Config {
@@ -67,6 +68,7 @@ impl Default for Config {
             dropdown_height: 0.45,
             dropdown_width: 1.0,
             dropdown_hide_on_blur: false,
+            image_memory_mb: 256,
         }
     }
 }
@@ -81,6 +83,7 @@ impl Config {
         self.opacity = self.opacity.clamp(0.0, 1.0);
         self.dropdown_height = self.dropdown_height.clamp(0.1, 1.0);
         self.dropdown_width = self.dropdown_width.clamp(0.2, 1.0);
+        self.image_memory_mb = self.image_memory_mb.clamp(16, 8192);
         if self.font_family.trim().is_empty() {
             self.font_family = Config::default().font_family;
         }
@@ -162,6 +165,11 @@ dropdown_height = 0.45
 dropdown_width = 1.0
 # Ausblenden, sobald ein anderes Fenster angeklickt wird
 dropdown_hide_on_blur = false
+
+# --- Bilder ---
+# Bilder im Terminal (Kitty-Protokoll, Sixel, iTerm2; z. B. chafa, timg, yazi, "damast show").
+# Höchstens so viel Speicher in MB pro Tab/Bereich, danach fallen die ältesten Bilder heraus.
+image_memory_mb = 256
 "##;
 
 pub fn dir() -> PathBuf {
@@ -188,7 +196,8 @@ pub fn ensure_exists() {
         let sections = [
             ("shell_integration", "# --- Shell-Integration", "# --- Sitzung"),
             ("restore_session", "# --- Sitzung", "# --- Drop-down"),
-            ("dropdown_height", "# --- Drop-down", ""),
+            ("dropdown_height", "# --- Drop-down", "# --- Bilder"),
+            ("image_memory_mb", "# --- Bilder", ""),
         ];
         let mut updated = text.trim_end().to_string();
         for (key, start, end) in sections {

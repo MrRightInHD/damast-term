@@ -5,6 +5,11 @@ typeset -g _DAMAST_LOADED=1
 
 printf '\e]6973;shell;zsh\a'
 
+# "damast show bild.png" usw., auch wenn Damast nicht im PATH liegt
+if [[ -n $DAMAST_BIN ]] && (( ! $+commands[damast] )); then
+  damast() { "$DAMAST_BIN" "$@" }
+fi
+
 autoload -Uz add-zsh-hook
 
 typeset -g _damast_ran=0 _damast_status=0 _damast_names="" _damast_path="" _damast_ps1_ours=""
