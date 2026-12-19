@@ -205,7 +205,7 @@ ai_provider = "ollama"
 ai_model = ""
 # Custom address, empty = default (e.g. "http://192.168.1.20:11434" for Ollama on your network)
 ai_url = ""
-# Never send anything to the AI from SSH sessions in these groups, e.g. ["Customers"]
+# Never send anything to the AI from SSH sessions in these groups, e.g. ["Production"]
 ai_blocked_groups = []
 # Preview of what is sent: "first" (once per provider), "always" or "never"
 ai_preview = "first"
@@ -309,7 +309,7 @@ ai_provider = "ollama"
 ai_model = ""
 # Eigene Adresse, leer = Standard (z. B. "http://192.168.1.20:11434" für Ollama im Netz)
 ai_url = ""
-# In diesen SSH-Gruppen wird nie etwas an die KI gesendet, z. B. ["Kunden"]
+# In diesen SSH-Gruppen wird nie etwas an die KI gesendet, z. B. ["Produktion"]
 ai_blocked_groups = []
 # Vorschau, was gesendet wird: "first" (einmal pro Anbieter), "always" oder "never"
 ai_preview = "first"

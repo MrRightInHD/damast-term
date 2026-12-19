@@ -735,10 +735,10 @@ dir = "~/Projects/*"
 type = "git status -sb\n"
 
 [[hook]]
-name = "Careful on customer servers"
+name = "Careful on production servers"
 enabled = false
 on = "before"
-group = "Customers"
+group = "Production"
 command = '(^|\s)(rm\s+-rf|reboot|shutdown|poweroff|dd\s|mkfs)'
 confirm = "Really run this on {host}?\n{line}"
 "##;
@@ -831,10 +831,10 @@ dir = "~/Projekte/*"
 type = "git status -sb\n"
 
 [[hook]]
-name = "Vorsicht auf Kundenservern"
+name = "Vorsicht auf Produktivservern"
 enabled = false
 on = "before"
-group = "Kunden"
+group = "Produktion"
 command = '(^|\s)(rm\s+-rf|reboot|shutdown|poweroff|dd\s|mkfs)'
 confirm = "Wirklich auf {host} ausführen?\n{line}"
 "##;
@@ -866,7 +866,7 @@ mod tests {
             [[hook]]
             name = "a"
             on = "before"
-            group = "Kunden"
+            group = "Produktion"
             command = '(^|\s)rm\s+-rf'
             [[hook]]
             name = "b"
@@ -881,9 +881,9 @@ mod tests {
             hooks.hooks.push(Hook { def, command, pattern: None, except: None });
         }
         let ctx =
-            Context { line: "root@srv:~# rm -rf /tmp/x".into(), group: Some("kunden".into()), ..Default::default() };
+            Context { line: "root@srv:~# rm -rf /tmp/x".into(), group: Some("produktion".into()), ..Default::default() };
         assert_eq!(hooks.matching(Trigger::Before, &ctx), vec![0]);
-        let other = Context { line: "ls".into(), group: Some("Kunden".into()), ..Default::default() };
+        let other = Context { line: "ls".into(), group: Some("Produktion".into()), ..Default::default() };
         assert!(hooks.matching(Trigger::Before, &other).is_empty());
         let done = Context { exit: Some(1), duration: Some(Duration::from_secs(9)), ..Default::default() };
         assert_eq!(hooks.matching(Trigger::Finished, &done), vec![1]);

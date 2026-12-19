@@ -492,7 +492,7 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
     }
 
     content = content.push(labeled(
-        tr!("Group (e.g. Homelab, Customers)", "Gruppe (z. B. Homelab, Kunden)"),
+        tr!("Group (e.g. Homelab, Production)", "Gruppe (z. B. Homelab, Produktion)"),
         input(None, "Homelab", &form.group, Field::Group, true).into(),
         muted,
     ));

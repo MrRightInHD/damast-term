@@ -1,6 +1,6 @@
 //! Remember the session and restore it on start: tabs, splits, folders, names,
 //! sync and SSH connections. The screen content is deliberately not saved
-//! (it often contains passwords, tokens or customer data).
+//! (it often contains passwords, tokens or other sensitive data).
 
 use std::path::{Path, PathBuf};
 

@@ -8,6 +8,14 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.11.2
+
+- Examples use a "Production" group instead of customers (hooks template, AI blocked groups,
+  SSH window placeholder, README)
+- README: new step-by-step installation for Fedora, Ubuntu/Debian, Arch and immutable systems
+  (Bazzite, Silverblue) with update and uninstall; only Rust, git and a C compiler are needed
+- README: English palette names in the drop-down section, "Y runs" for hook confirmations
+
 ## 0.11.1
 
 - Palette, theme picker and SSH window: the scrollbar now sits next to the list instead of

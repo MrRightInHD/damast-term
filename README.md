@@ -147,14 +147,14 @@ does not fire, e.g. `except = '^(ssh|htop|nano|less)\b'` for long-running intera
 
 Actions: `run` (shell command with `DAMAST_*` variables), `type` (text typed into the terminal, after
 login for SSH), `notify`, `push` (`pushover`, `gotify`, `ntfy`, `webhook`), `highlight`, `tab_color`,
-`confirm` (for `before`: J runs, N/Enter/Esc cancels). Placeholders: `{command} {exit} {duration}
+`confirm` (for `before`: Y runs, N/Enter/Esc cancels). Placeholders: `{command} {exit} {duration}
 {host} {group} {dir} {line}`. Push tokens can come from a file (`token_file`) or a variable (`token_env`).
 
 ```toml
 [[hook]]
-name = "Careful on customer servers"
+name = "Careful on production servers"
 on = "before"
-group = "Kunden"
+group = "Production"
 command = '(^|\s)(rm\s+-rf|reboot|shutdown)'
 ```
 
@@ -188,7 +188,7 @@ Settings in `config.toml`:
 ai_provider = "ollama"      # ollama (local, free), claude, openai or off
 ai_model = ""               # empty = provider default
 ai_url = ""                 # e.g. "http://192.168.1.20:11434" for Ollama on another machine
-ai_blocked_groups = ["Customers"]   # never send anything from SSH sessions in these groups
+ai_blocked_groups = ["Production"]   # never send anything from SSH sessions in these groups
 ai_preview = "first"        # show what is sent: first (once per provider), always, never
 ai_max_lines = 200          # at most this many lines of output
 ```
@@ -232,15 +232,95 @@ Privacy rules:
 
 ## Installing
 
-Build a release and install it for your user (no root needed):
+There are no prebuilt downloads yet, so Damast is built from source. That takes a few minutes
+the first time. Everything installs for your user only (`~/.local`), no root needed for Damast itself.
 
+### 1. Tools
+
+You need Rust, git and a C compiler. No other development packages are required.
+
+Fedora:
+
+```bash
+sudo dnf install gcc git
 ```
+
+Ubuntu / Debian:
+
+```bash
+sudo apt install build-essential git curl
+```
+
+Arch:
+
+```bash
+sudo pacman -S --needed base-devel git
+```
+
+Bazzite, Silverblue, Kinoite and other immutable systems: build inside a Distrobox and keep the
+host clean. Create the box once, then run all following commands except `damast install` in it:
+
+```bash
+distrobox create -n rust-dev -i registry.fedoraproject.org/fedora-toolbox:latest
+distrobox enter rust-dev
+sudo dnf install gcc git
+```
+
+Then install Rust (all systems, see [rustup.rs](https://rustup.rs)):
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source ~/.cargo/env
+```
+
+### 2. Download and build
+
+```bash
+git clone https://github.com/MrRightInHD/damast-term.git
+cd damast-term
 cargo build --release
-./target/release/damast install     # ~/.local/bin, icon, start menu entry
 ```
 
-`damast uninstall` removes it again (your settings in `~/.config/damast` stay).
-Run `install` outside of a Distrobox if Damast should start your normal system shell.
+### 3. Install
+
+```bash
+./target/release/damast install
+```
+
+This copies the program to `~/.local/bin`, adds the icon and a start menu entry.
+On immutable systems run this step on the host (not in the Distrobox), so Damast starts your
+normal system shell:
+
+```bash
+~/damast-term/target/release/damast install
+```
+
+Damast is now in your start menu. Settings live in `~/.config/damast/config.toml`
+(Ctrl+Shift+P → "Open settings").
+
+### Update
+
+```bash
+cd damast-term
+git pull
+cargo build --release
+./target/release/damast install     # on immutable systems: on the host
+```
+
+Close Damast before installing, then start it again.
+
+### Uninstall
+
+```bash
+damast uninstall
+```
+
+Removes the program, icon and start menu entry. Your settings in `~/.config/damast` stay.
+
+### Optional
+
+- Local AI help: see [AI assistance](#ai-assistance) for setting up Ollama.
+- Drop-down terminal on KDE: see [Drop-down mode](#drop-down-mode).
 
 ## Drop-down mode
 
@@ -250,13 +330,13 @@ It is a separate instance with its own tabs and its own saved session.
 On Wayland an application may neither grab a global key nor place its own window,
 so KDE does both:
 
-1. Open the command palette (Ctrl+Shift+P) and run **"Drop-down in KDE einrichten"**.
+1. Open the command palette (Ctrl+Shift+P) and run **"Set up drop-down in KDE"**.
    This creates a launcher "Damast Drop-down" (runs `damast --toggle`) and a KWin window rule
    (top of the screen, no border, always on top, not in the taskbar or Alt+Tab).
    `~/.config/kwinrulesrc` is backed up to `kwinrulesrc.damast-backup` first.
 2. In System Settings → Keyboard → Shortcuts: "Add New" → "Application" → "Damast Drop-down",
    then assign a key, e.g. F12.
-3. Optional: **"Drop-down beim Anmelden starten"** in the palette, so it is ready right after login.
+3. Optional: **"Start drop-down at login"** in the palette, so it is ready right after login.
 
 Size and behavior: `dropdown_height`, `dropdown_width`, `dropdown_hide_on_blur` in the config.
 If you change the size, run the setup again so the window rule matches.
@@ -267,8 +347,7 @@ release build (`cargo build --release`, then `target/release/damast`).
 
 ## Building
 
-Requires Rust (stable) and on Linux the development files for fontconfig, freetype,
-xkbcommon and wayland.
+Requires Rust (stable) and a C compiler (see [Installing](#installing)).
 
 ```bash
 cargo run            # start in development mode
