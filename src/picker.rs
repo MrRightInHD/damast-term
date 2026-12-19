@@ -144,7 +144,7 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
     }
 
     // Fills the space up to the maximum height, adapts in small windows (drop-down)
-    let list_view = scrollable(rows).id(LIST).height(Length::Fill);
+    let list_view = scrollable(rows).id(LIST).height(Length::Fill).spacing(8);
 
     let panel = container(column![header, filter, list_view].spacing(12))
         .padding(16)

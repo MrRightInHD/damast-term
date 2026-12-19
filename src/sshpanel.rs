@@ -395,7 +395,7 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     .spacing(8);
 
     let panel_view =
-        container(column![header, search, scrollable(list).id(LIST).height(Length::Fill), buttons].spacing(12))
+        container(column![header, search, scrollable(list).id(LIST).height(Length::Fill).spacing(8), buttons].spacing(12))
             .padding(16)
             .width(520)
             .max_height(LIST_HEIGHT + 160.0)

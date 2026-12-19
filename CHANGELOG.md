@@ -8,6 +8,11 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.11.1
+
+- Palette, theme picker and SSH window: the scrollbar now sits next to the list instead of
+  covering the shortcut chips on the right
+
 ## 0.11.0
 
 - English user interface, German as an option: `language = "auto"` (default) follows the system
