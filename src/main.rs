@@ -1,5 +1,7 @@
-//! Damast – ein Terminal, das das Beste aus vielen Terminals vereint.
+//! Damast – a terminal that combines the best of many terminals.
 
+#[macro_use]
+mod i18n;
 mod ai;
 mod aiview;
 mod blocks;
@@ -47,7 +49,7 @@ use terminal::{Notice, PtyEvent, Terminal};
 use theme::{Theme, to_iced};
 use widget::{Highlight, TerminalView};
 
-/// Diagnose-Ausgaben auf stderr, wenn DAMAST_DEBUG gesetzt ist.
+/// Diagnostic output on stderr when DAMAST_DEBUG is set.
 pub fn debug_enabled() -> bool {
     static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *DEBUG.get_or_init(|| std::env::var_os("DAMAST_DEBUG").is_some())
@@ -64,17 +66,19 @@ macro_rules! debug_log {
 
 const MIN_FONT_SIZE: f32 = 6.0;
 const MAX_FONT_SIZE: f32 = 48.0;
-/// Breite der Trennlinie zwischen Bereichen
+/// Width of the divider between panes
 const SPLIT_WIDTH: f32 = widget::SPLIT_GAP;
 
 fn main() -> iced::Result {
+    // Language first, so that every text (including --help) uses it
+    i18n::set(&config::load().map(|c| c.language).unwrap_or_default());
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
-    // Bilder anzeigen: läuft ohne Fenster
+    // Show images: runs without a window
     if args.first().is_some_and(|a| a == "show") {
         std::process::exit(show::run(&args[1..]));
     }
-    // Für den Benutzer einrichten bzw. entfernen (Programm, Icon, Startmenü)
+    // Set up or remove for the user (program, icon, menu entry)
     if args.first().is_some_and(|a| a == "install") {
         std::process::exit(install::install());
     }
@@ -86,33 +90,43 @@ fn main() -> iced::Result {
         return Ok(());
     }
     if has("--help") || has("-h") {
-        println!(
-            "Damast {}\n\n  damast               normales Fenster\n  damast --dropdown    Drop-down-Instanz starten\n  \
-             damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
-             Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen\n  \
-             damast install       Programm, Icon und Startmenü-Eintrag einrichten\n  \
-             damast uninstall     wieder entfernen",
-            env!("CARGO_PKG_VERSION")
-        );
+        let version = env!("CARGO_PKG_VERSION");
+        if i18n::de() {
+            println!(
+                "Damast {version}\n\n  damast               normales Fenster\n  damast --dropdown    Drop-down-Instanz starten\n  \
+                 damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
+                 Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen\n  \
+                 damast install       Programm, Icon und Startmenü-Eintrag einrichten\n  \
+                 damast uninstall     wieder entfernen"
+            );
+        } else {
+            println!(
+                "Damast {version}\n\n  damast               normal window\n  damast --dropdown    start the drop-down instance\n  \
+                 damast --toggle      show/hide the drop-down (starts it if needed)\n  damast --dropdown --hidden\n                       \
+                 start the drop-down hidden (autostart)\n  damast show IMAGE    show an image in the terminal\n  \
+                 damast install       set up program, icon and menu entry\n  \
+                 damast uninstall     remove them again"
+            );
+        }
         return Ok(());
     }
-    // Drop-down steuern: läuft es schon, bekommt es den Befehl, sonst wird es gestartet
+    // Control the drop-down: if it is running it gets the command, otherwise it is started
     if has("--toggle") {
         if !dropdown::send("toggle")
             && let Err(err) = dropdown::spawn_instance(false)
         {
-            eprintln!("damast: Drop-down konnte nicht gestartet werden: {err}");
+            eprintln!("damast: {}", trf!("Could not start the drop-down: {err}", "Drop-down konnte nicht gestartet werden: {err}"));
         }
         return Ok(());
     }
     let mode = if has("--dropdown") { dropdown::Mode::Dropdown } else { dropdown::Mode::Normal };
     let hidden = mode == dropdown::Mode::Dropdown && has("--hidden");
     if mode == dropdown::Mode::Dropdown && dropdown::send(if hidden { "noop" } else { "show" }) {
-        // Läuft bereits
+        // Already running
         return Ok(());
     }
 
-    // TERM und COLORTERM für die Shell setzen (vor dem Start weiterer Threads)
+    // Set TERM and COLORTERM for the shell (before other threads start)
     alacritty_terminal::tty::setup_env();
 
     config::ensure_exists();
@@ -122,9 +136,9 @@ fn main() -> iced::Result {
         Ok(config) => (config, None),
         Err(err) => (Config::default(), Some(err)),
     };
-    // Unter Wayland erfährt das Fenster nicht, wie groß der Bildschirm ist: KDE fragen
+    // On Wayland the window does not learn how large the screen is: ask KDE
     let screen = if mode == dropdown::Mode::Dropdown { dropdown::primary_screen() } else { None };
-    debug_log!("Hauptbildschirm laut KDE: {screen:?}");
+    debug_log!("primary screen according to KDE: {screen:?}");
 
     iced::daemon(
         move || {
@@ -150,12 +164,12 @@ fn main() -> iced::Result {
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Der Ereigniskanal steht bereit, jetzt kann die erste Shell starten.
+    /// The event channel is ready, now the first shell can start.
     PtyReady(UnboundedSender<PtyEvent>),
-    /// Meldung aus einer Shell (ID der Sitzung, Meldung)
+    /// Message from a shell (session ID, message)
     Pty(u64, Arc<Notice>),
     WindowFocus(bool),
-    /// Tastatureingabe für eine Sitzung (geht bei Sync an alle Bereiche im Tab)
+    /// Keyboard input for a session (goes to all panes of the tab with sync)
     Input(u64, Vec<u8>),
     Paste(u64, String),
     Action(Action),
@@ -180,34 +194,34 @@ pub enum Message {
     PickerCancel,
     ToggleFavorite(String),
     Noop,
-    // Befehlspalette
+    // Command palette
     PaletteFilter(String),
     PaletteMove(i32),
     PaletteHover(usize, bool),
-    /// Ausführen: angeklickter Eintrag oder (None) der ausgewählte
+    /// Run: the clicked entry or (None) the selected one
     PaletteRun(Option<usize>),
     PaletteClose,
-    // Suche
+    // Search
     SearchInput(String),
     SearchToggle(search::Toggle),
     SearchStep {
         up: bool,
     },
     SearchClose,
-    // Fenster und Drop-down
+    // Window and drop-down
     WindowOpened(window::Id),
     WindowClosed(window::Id),
     MonitorSize(Option<Size>),
-    /// Befehl über den Steuerkanal (damast --toggle)
+    /// Command via the control socket (damast --toggle)
     Remote(String),
     DismissBanner,
-    /// Takt für animierte Bilder (neu zeichnen)
+    /// Tick for animated images (redraw)
     AnimationTick,
-    /// Enter in einer Sitzung, wenn "before"-Hooks aktiv sind (Sitzung, Zeile)
+    /// Enter in a session while "before" hooks are active (session, line)
     EnterPressed(u64, String),
-    /// Antwort auf die Rückfrage eines Hooks
+    /// Answer to a hook's confirmation
     ConfirmAnswer(bool),
-    // SSH-Fenster
+    // SSH window
     SshFilter(String),
     SshMove(i32),
     SshSelect(usize),
@@ -225,12 +239,12 @@ pub enum Message {
     SshSave,
     SshDelete,
     SshCancelForm,
-    /// Tab / Shift+Tab im Formular
+    /// Tab / Shift+Tab in the form
     SshFocus {
         back: bool,
     },
-    // KI
-    /// Klick auf "erklären" an einem fehlgeschlagenen Befehl (Sitzung, Prompt)
+    // AI
+    /// Click on "explain" next to a failed command (session, prompt)
     AiExplain(u64, u64),
     AiSend,
     AiResult(u64, Result<String, ai::Failure>),
@@ -248,10 +262,10 @@ pub enum Message {
 struct Tab {
     panes: pane_grid::State<u64>,
     focus: pane_grid::Pane,
-    /// Vom Benutzer vergebener Name
+    /// Name given by the user
     name: Option<String>,
     sync: bool,
-    /// Hinweis, was im Hintergrund passiert ist
+    /// Notice about what happened in the background
     badge: Option<tabbar::Badge>,
 }
 
@@ -272,7 +286,7 @@ impl Tab {
 struct App {
     sender: Option<UnboundedSender<PtyEvent>>,
     terminals: HashMap<u64, Terminal>,
-    /// Titel, die Programme per Escape-Sequenz setzen
+    /// Titles that programs set via escape sequence
     titles: HashMap<u64, String>,
     tabs: Vec<Tab>,
     active: usize,
@@ -281,9 +295,9 @@ struct App {
     config: Config,
     config_modified: Option<SystemTime>,
     config_error: Option<String>,
-    /// Eingebaute und eigene Themes
+    /// Built-in and custom themes
     themes: Vec<Theme>,
-    /// Aktuell angezeigtes Theme (im Theme-Wähler auch die Vorschau)
+    /// Theme shown right now (in the theme picker also the preview)
     theme: Theme,
     font: Font,
     font_size: f32,
@@ -297,54 +311,54 @@ struct App {
     picker: Option<Picker>,
     palette: Option<palette::Palette>,
     search: Option<search::Search>,
-    /// Zuletzt geschlossene Suche (Text und Schalter bleiben fürs nächste Mal)
+    /// Last closed search (text and switches stay for next time)
     last_search: Option<search::Search>,
     ssh_panel: Option<sshpanel::Panel>,
     ssh_meta: ssh::Meta,
-    /// Sitzungen, in denen gerade ssh läuft: Sitzung -> Host
+    /// Sessions currently running ssh: session -> host
     ssh_active: HashMap<u64, String>,
-    /// Bereiche, die das SSH-Fenster geöffnet hat (nur die Verbindung, keine Shell)
+    /// Panes opened from the SSH window (only the connection, no shell)
     managed_ssh: HashSet<u64>,
-    /// Befehl, der getippt wird, sobald die Shell bereit ist (wiederhergestelltes ssh)
+    /// Command typed as soon as the shell is ready (restored ssh)
     pending_input: HashMap<u64, String>,
-    /// Zuletzt gespeicherte Sitzung (nur bei Änderungen neu schreiben)
+    /// Last saved session (only rewrite on changes)
     session_text: String,
-    /// Letzte Desktop-Meldung je Sitzung (gegen Meldungsfluten)
+    /// Last desktop notification per session (against notification floods)
     last_notified: HashMap<u64, std::time::Instant>,
     error: Option<String>,
 
     mode: dropdown::Mode,
-    /// Offenes Fenster (im Drop-down-Modus auch keins)
+    /// Open window (in drop-down mode possibly none)
     window: Option<window::Id>,
     opened_at: std::time::Instant,
-    /// Größe des Bildschirms, auf dem das Fenster liegt
+    /// Size of the screen the window is on
     monitor: Option<Size>,
-    /// Hinweis unter der Tab-Leiste (z. B. nach der KDE-Einrichtung)
+    /// Notice below the tab bar (e.g. after the KDE setup)
     banner: Option<String>,
-    /// Hauptbildschirm laut KDE (für das Drop-down)
+    /// Primary screen according to KDE (for the drop-down)
     screen: Option<dropdown::Screen>,
-    /// Sekundentakt (zählt mit)
+    /// Second tick (counting)
     ticks: u64,
 
     hooks: hooks::Hooks,
     hooks_error: Option<String>,
-    /// SSH-Hooks schon ausgelöst für: Sitzung -> Host
+    /// SSH hooks already fired for: session -> host
     ssh_hooked: HashMap<u64, String>,
-    /// Letzter bekannter Ordner je Sitzung (für "cd"-Hooks)
+    /// Last known folder per session (for "cd" hooks)
     last_dirs: HashMap<u64, PathBuf>,
-    /// Tabfarbe aus einem Hook: Sitzung -> (Farbname, Auslöser)
+    /// Tab color from a hook: session -> (color name, trigger)
     hook_colors: HashMap<u64, (String, hooks::Trigger)>,
-    /// Zuletzt Ausgabe gesehen (für das Tippen nach dem SSH-Login)
+    /// Output last seen (for typing after the SSH login)
     last_output: HashMap<u64, std::time::Instant>,
-    /// Text, den ein SSH-Hook tippen soll, sobald der Login durch ist
+    /// Text an SSH hook should type as soon as the login is done
     hook_typing: HashMap<u64, (String, std::time::Instant)>,
-    /// Offene Rückfrage eines "before"-Hooks
+    /// Open confirmation of a "before" hook
     confirm: Option<PendingConfirm>,
-    /// KI-Leiste
+    /// AI bar
     ai: Option<aiview::Bar>,
-    /// Zähler für KI-Anfragen
+    /// Counter for AI requests
     ai_requests: u64,
-    /// Anbieter, deren Vorschau schon bestätigt wurde
+    /// Providers whose preview was already confirmed
     ai_previewed: Vec<String>,
 }
 
@@ -355,7 +369,7 @@ struct PendingConfirm {
     context: hooks::Context,
 }
 
-/// Schriftnamen müssen für die ganze Laufzeit gültig sein.
+/// Font names must be valid for the whole runtime.
 fn font_for(family: &str) -> Font {
     if family == "JetBrains Mono" {
         return widget::FONT;
@@ -426,7 +440,7 @@ impl App {
         app
     }
 
-    // --- Config und Themes -------------------------------------------------
+    // --- Config and themes -------------------------------------------------
 
     fn terminal_options(&self) -> terminal::Options {
         terminal::Options {
@@ -443,8 +457,8 @@ impl App {
         }
     }
 
-    /// Eingebaute Themes plus Dateien aus ~/.config/damast/themes
-    /// (gleicher Name ersetzt ein eingebautes Theme).
+    /// Built-in themes plus files from ~/.config/damast/themes
+    /// (the same name replaces a built-in theme).
     fn reload_themes(&mut self) -> Vec<String> {
         let mut themes = theme::builtin();
         let mut errors = Vec::new();
@@ -466,7 +480,7 @@ impl App {
         errors
     }
 
-    /// Zeigt ein Theme an (ohne zu speichern).
+    /// Shows a theme (without saving).
     fn show_theme(&mut self, id: &str) {
         let mut theme = self.themes.iter().find(|t| t.id == id).cloned().unwrap_or_default();
         theme.opacity = self.config.opacity;
@@ -482,6 +496,7 @@ impl App {
         let theme_errors = self.reload_themes();
         match config::load() {
             Ok(new) => {
+                i18n::set(&new.language);
                 if new.font_family != self.config.font_family {
                     self.font = font_for(&new.font_family);
                 }
@@ -530,13 +545,13 @@ impl App {
         iced::widget::operation::focus(picker::FILTER_INPUT).chain(self.picker_preview())
     }
 
-    // --- Fenster -------------------------------------------------------------
+    // --- Window --------------------------------------------------------------
 
     fn is_dropdown(&self) -> bool {
         self.mode == dropdown::Mode::Dropdown
     }
 
-    /// Größe des Drop-downs aus der Config (Anteil am Bildschirm).
+    /// Size of the drop-down from the config (share of the screen).
     fn dropdown_size(&self) -> Size {
         let monitor =
             self.screen.map(|s| Size::new(s.width, s.height)).or(self.monitor).unwrap_or(Size::new(1920.0, 1080.0));
@@ -562,19 +577,19 @@ impl App {
             },
             ..Default::default()
         };
-        debug_log!("Fenster öffnen: {:?}, Drop-down: {dropdown}", settings.size);
+        debug_log!("open window: {:?}, drop-down: {dropdown}", settings.size);
         let (id, open) = window::open(settings);
         self.window = Some(id);
         self.opened_at = std::time::Instant::now();
         open.map(Message::WindowOpened)
     }
 
-    /// Drop-down ein- oder ausblenden. Offen, aber im Hintergrund: nach vorn holen.
+    /// Show or hide the drop-down. Open but in the background: bring it to the front.
     fn toggle_window(&mut self, show_only: bool) -> Task<Message> {
         match self.window {
             None => self.open_window(),
-            // Immer ausblenden: unter Wayland darf sich ein Fenster nicht selbst nach vorn holen,
-            // ein Drop-down ohne Fokus würde sonst "kleben"
+            // Always hide: on Wayland a window must not bring itself to the front,
+            // a drop-down without focus would otherwise "stick"
             Some(id) if !show_only => window::close(id),
             Some(id) => window::gain_focus(id),
         }
@@ -584,7 +599,7 @@ impl App {
         if self.is_dropdown() { "session-dropdown.json" } else { "session.json" }
     }
 
-    // --- Befehlspalette -----------------------------------------------------
+    // --- Command palette -----------------------------------------------------
 
     fn palette_entries(&self) -> Vec<palette::Entry> {
         use palette::{Command, Entry};
@@ -592,42 +607,81 @@ impl App {
             Entry::new(label, shortcuts::label(action), keywords, Command::Action(action))
         };
         let mut entries = vec![
-            action("Neuer Tab", "new tab open", Action::NewTab),
-            action("Teilen nebeneinander", "split vertical right side", Action::SplitSideBySide),
-            action("Teilen untereinander", "split horizontal down stacked", Action::SplitStacked),
-            action("Bereich schließen", "close pane tab exit", Action::ClosePane),
-            action("Sync ein/aus (alle Bereiche gleichzeitig tippen)", "sync broadcast input", Action::ToggleSync),
-            action("Suchen …", "search find grep", Action::Search),
-            action("Theme wählen …", "theme colors farben color scheme", Action::ThemePicker),
-            action("SSH-Verbindungen …", "ssh server host remote connect", Action::SshManager),
-            Entry::new("Tab umbenennen", "Doppelklick", "rename tab name", Command::RenameTab),
-            action("Kopieren (Markierung oder Ausgabe des Befehls)", "copy clipboard", Action::Copy),
-            action("Befehl kopieren", "copy command", Action::CopyCommand),
-            action("Einfügen", "paste clipboard", Action::Paste),
-            action("Vorheriger Befehl", "previous command block jump", Action::PrevBlock),
-            action("Nächster Befehl", "next command block jump", Action::NextBlock),
-            action("Nächster Tab", "next tab", Action::NextTab),
-            action("Vorheriger Tab", "previous tab", Action::PrevTab),
-            action("Schrift größer", "zoom in font bigger", Action::ZoomIn),
-            action("Schrift kleiner", "zoom out font smaller", Action::ZoomOut),
-            action("Schrift Standardgröße", "zoom reset font default", Action::ZoomReset),
-            Entry::new("Einstellungen öffnen (config.toml)", "", "config settings preferences", Command::OpenConfig),
-            Entry::new("Hooks bearbeiten (hooks.toml)", "", "hooks automation trigger push", Command::EditHooks),
-            action("KI: erklären / zusammenfassen", "ai ki explain summarize llm copilot", Action::Ai),
-            Entry::new("KI: Befehl aus „# Beschreibung“", "Strg+Enter", "ai ki command generate", Command::Action(Action::AiCommand)),
-            Entry::new("KI: API-Schlüssel hinterlegen", "", "ai ki key token api schlüssel kwallet", Command::AiSetKey),
-            Entry::new("KI: API-Schlüssel löschen", "", "ai ki key token delete remove", Command::AiDeleteKey),
+            action(tr!("New tab", "Neuer Tab"), "new tab open neuer", Action::NewTab),
+            action(tr!("Split side by side", "Teilen nebeneinander"), "split vertical right side teilen", Action::SplitSideBySide),
+            action(tr!("Split stacked", "Teilen untereinander"), "split horizontal down stacked teilen", Action::SplitStacked),
+            action(tr!("Close pane", "Bereich schließen"), "close pane tab exit schließen", Action::ClosePane),
+            action(
+                tr!("Sync on/off (type into all panes at once)", "Sync ein/aus (alle Bereiche gleichzeitig tippen)"),
+                "sync broadcast input",
+                Action::ToggleSync,
+            ),
+            action(tr!("Search …", "Suchen …"), "search find grep suchen", Action::Search),
+            action(tr!("Choose theme …", "Theme wählen …"), "theme colors farben color scheme", Action::ThemePicker),
+            action(tr!("SSH connections …", "SSH-Verbindungen …"), "ssh server host remote connect", Action::SshManager),
+            Entry::new(tr!("Rename tab", "Tab umbenennen"), tr!("Double-click", "Doppelklick"), "rename tab name umbenennen", Command::RenameTab),
+            action(
+                tr!("Copy (selection or the command's output)", "Kopieren (Markierung oder Ausgabe des Befehls)"),
+                "copy clipboard kopieren",
+                Action::Copy,
+            ),
+            action(tr!("Copy command", "Befehl kopieren"), "copy command kopieren", Action::CopyCommand),
+            action(tr!("Paste", "Einfügen"), "paste clipboard einfügen", Action::Paste),
+            action(tr!("Previous command", "Vorheriger Befehl"), "previous command block jump", Action::PrevBlock),
+            action(tr!("Next command", "Nächster Befehl"), "next command block jump", Action::NextBlock),
+            action(tr!("Next tab", "Nächster Tab"), "next tab", Action::NextTab),
+            action(tr!("Previous tab", "Vorheriger Tab"), "previous tab", Action::PrevTab),
+            action(tr!("Bigger font", "Schrift größer"), "zoom in font bigger schrift", Action::ZoomIn),
+            action(tr!("Smaller font", "Schrift kleiner"), "zoom out font smaller schrift", Action::ZoomOut),
+            action(tr!("Default font size", "Schrift Standardgröße"), "zoom reset font default schrift", Action::ZoomReset),
+            Entry::new(
+                tr!("Open settings (config.toml)", "Einstellungen öffnen (config.toml)"),
+                "",
+                "config settings preferences einstellungen",
+                Command::OpenConfig,
+            ),
+            Entry::new(tr!("Edit hooks (hooks.toml)", "Hooks bearbeiten (hooks.toml)"), "", "hooks automation trigger push", Command::EditHooks),
+            action(tr!("AI: explain / summarize", "KI: erklären / zusammenfassen"), "ai ki explain summarize llm erklären", Action::Ai),
+            Entry::new(
+                tr!("AI: command from “# description”", "KI: Befehl aus „# Beschreibung“"),
+                shortcuts::label(Action::AiCommand),
+                "ai ki command generate befehl",
+                Command::Action(Action::AiCommand),
+            ),
+            Entry::new(tr!("AI: set API key", "KI: API-Schlüssel hinterlegen"), "", "ai ki key token api schlüssel kwallet", Command::AiSetKey),
+            Entry::new(tr!("AI: delete API key", "KI: API-Schlüssel löschen"), "", "ai ki key token delete remove schlüssel", Command::AiDeleteKey),
         ];
+        // Language: the current setting is marked
+        let current_language = self.config.language.as_str();
+        for (value, label) in [
+            ("auto", tr!("Language: automatic (system language)", "Sprache: automatisch (Systemsprache)")),
+            ("en", "Language: English"),
+            ("de", "Sprache: Deutsch"),
+        ] {
+            let hint = if current_language == value
+                || (value == "auto" && !matches!(current_language, "en" | "de"))
+            {
+                tr!("active", "aktiv")
+            } else {
+                ""
+            };
+            entries.push(Entry::new(label, hint, "language sprache english deutsch german", Command::Language(value)));
+        }
         for (style, description) in [
             ("damast", "Powerline"),
-            ("minimal", "nur Ordner"),
-            ("arrow", "Pfeil"),
-            ("classic", "user@host:pfad$"),
-            ("twoline", "zweizeilig"),
-            ("none", "eigener Prompt der Shell"),
+            ("minimal", tr!("folder only", "nur Ordner")),
+            ("arrow", tr!("arrow", "Pfeil")),
+            ("classic", tr!("user@host:path$", "user@host:pfad$")),
+            ("twoline", tr!("two lines", "zweizeilig")),
+            ("none", tr!("the shell's own prompt", "eigener Prompt der Shell")),
         ] {
-            let current = if self.config.prompt == style { "aktiv" } else { description };
-            entries.push(Entry::new(format!("Prompt-Stil: {style}"), current, "prompt style", Command::Prompt(style)));
+            let current = if self.config.prompt == style { tr!("active", "aktiv") } else { description };
+            entries.push(Entry::new(
+                trf!("Prompt style: {style}", "Prompt-Stil: {style}"),
+                current,
+                "prompt style stil",
+                Command::Prompt(style),
+            ));
         }
         for (index, tab) in self.tabs.iter().enumerate() {
             let hint = if index < 9 { format!("Alt+{}", index + 1) } else { String::new() };
@@ -639,21 +693,21 @@ impl App {
             ));
         }
         if self.is_dropdown() {
-            entries.push(Entry::new("Drop-down beenden", "", "dropdown quit exit quake", Command::DropdownQuit));
+            entries.push(Entry::new(tr!("Quit drop-down", "Drop-down beenden"), "", "dropdown quit exit quake beenden", Command::DropdownQuit));
         } else {
-            entries.push(Entry::new("Drop-down öffnen", "", "dropdown quake yakuake guake", Command::DropdownOpen));
+            entries.push(Entry::new(tr!("Open drop-down", "Drop-down öffnen"), "", "dropdown quake yakuake guake öffnen", Command::DropdownOpen));
         }
         entries.push(Entry::new(
-            "Drop-down in KDE einrichten (Taste, Position)",
+            tr!("Set up drop-down in KDE (key, position)", "Drop-down in KDE einrichten (Taste, Position)"),
             "",
-            "dropdown kde setup shortcut kwin quake",
+            "dropdown kde setup shortcut kwin quake einrichten",
             Command::DropdownSetup,
         ));
-        let autostart = if dropdown::autostart_enabled() { "an" } else { "aus" };
+        let autostart = if dropdown::autostart_enabled() { tr!("on", "an") } else { tr!("off", "aus") };
         entries.push(Entry::new(
-            "Drop-down beim Anmelden starten",
+            tr!("Start drop-down at login", "Drop-down beim Anmelden starten"),
             autostart,
-            "dropdown autostart login boot",
+            "dropdown autostart login boot anmelden",
             Command::DropdownAutostart,
         ));
         for host in ssh::load_hosts() {
@@ -706,11 +760,20 @@ impl App {
                 if !dropdown::send("show")
                     && let Err(err) = dropdown::spawn_instance(false)
                 {
-                    self.banner = Some(format!("Drop-down konnte nicht gestartet werden: {err}"));
+                    self.banner = Some(trf!("Could not start the drop-down: {err}", "Drop-down konnte nicht gestartet werden: {err}"));
                 }
                 Task::none()
             }
             Command::DropdownQuit => iced::exit(),
+            Command::Language(language) => {
+                self.config.language = language.to_string();
+                i18n::set(language);
+                if let Err(err) = config::save_language(language) {
+                    self.config_error = Some(err);
+                }
+                self.config_modified = config::last_modified();
+                Task::none()
+            }
             Command::AiSetKey => self.update(Message::AiSetKey),
             Command::AiDeleteKey => self.update(Message::AiDeleteKey),
             Command::EditHooks => {
@@ -726,7 +789,7 @@ impl App {
                 if let Some(screen) = dropdown::primary_screen() {
                     self.screen = Some(screen);
                 }
-                // Oben mittig auf dem Hauptbildschirm (Position im Gesamtbild aller Bildschirme)
+                // Centered at the top of the primary screen (position in the combined area of all screens)
                 let size = self.dropdown_size();
                 let (sx, sy, sw) = match self.screen {
                     Some(s) => (s.x, s.y, s.width),
@@ -735,14 +798,18 @@ impl App {
                 let x = sx + ((sw - size.width) / 2.0).max(0.0) as i32;
                 self.banner = Some(match dropdown::setup_kde((x, sy), (size.width as u32, size.height as u32)) {
                     Ok(message) => message,
-                    Err(err) => format!("Einrichtung fehlgeschlagen: {err}"),
+                    Err(err) => trf!("Setup failed: {err}", "Einrichtung fehlgeschlagen: {err}"),
                 });
                 Task::none()
             }
             Command::DropdownAutostart => {
                 self.banner = Some(match dropdown::toggle_autostart() {
-                    Ok(true) => "Drop-down startet ab jetzt beim Anmelden unsichtbar im Hintergrund.".into(),
-                    Ok(false) => "Drop-down startet nicht mehr beim Anmelden.".into(),
+                    Ok(true) => tr!(
+                        "From now on the drop-down starts hidden in the background when you log in.",
+                        "Drop-down startet ab jetzt beim Anmelden unsichtbar im Hintergrund."
+                    )
+                    .into(),
+                    Ok(false) => tr!("The drop-down no longer starts at login.", "Drop-down startet nicht mehr beim Anmelden.").into(),
                     Err(err) => err,
                 });
                 Task::none()
@@ -760,12 +827,12 @@ impl App {
         }
     }
 
-    // --- Suche ---------------------------------------------------------------
+    // --- Search --------------------------------------------------------------
 
     fn open_search(&mut self) -> Task<Message> {
         let Some(terminal) = self.focused() else { return Task::none() };
         let id = terminal.id;
-        // Markierter Text (eine Zeile) wird zum Suchtext
+        // Selected text (one line) becomes the search text
         let selected = terminal.selection_text().filter(|t| !t.contains('\n') && t.len() < 200);
         match &mut self.search {
             Some(search) if search.terminal == id && selected.is_none() => {}
@@ -792,7 +859,7 @@ impl App {
         }
     }
 
-    /// Sucht neu und zeigt den aktuellen Treffer, wenn `reveal`.
+    /// Searches again and shows the current match if `reveal`.
     fn search_update(&mut self, keep: bool) {
         let Some(search) = &mut self.search else { return };
         let Some(terminal) = self.terminals.get(&search.terminal) else {
@@ -805,7 +872,7 @@ impl App {
         }
     }
 
-    // --- Sitzung ------------------------------------------------------------
+    // --- Session -------------------------------------------------------------
 
     fn capture_session(&self) -> session::Session {
         fn node(app: &App, panes: &pane_grid::State<u64>, n: &pane_grid::Node) -> session::Node {
@@ -826,7 +893,7 @@ impl App {
                 }
             }
         }
-        // Reihenfolge der Bereiche wie in session::Node::panes
+        // Order of the panes as in session::Node::panes
         fn order(panes: &pane_grid::State<u64>, n: &pane_grid::Node, out: &mut Vec<u64>) {
             match n {
                 pane_grid::Node::Split { a, b, .. } => {
@@ -864,7 +931,7 @@ impl App {
         }
     }
 
-    /// Baut Tabs und Bereiche aus der gespeicherten Sitzung. SSH-Verbindungen werden neu aufgebaut.
+    /// Builds tabs and panes from the saved session. SSH connections are opened again.
     fn restore_session(&mut self, saved: session::Session) {
         for tab in saved.tabs {
             let mut ids = Vec::new();
@@ -890,7 +957,7 @@ impl App {
                         a: Box::new(a),
                         b: Box::new(b),
                     }),
-                    // Ein Bereich ließ sich nicht starten: der andere bekommt den Platz
+                    // A pane could not be started: the other one gets the space
                     (a, b) => a.or(b),
                 }
             }
@@ -904,7 +971,7 @@ impl App {
                         id
                     }
                     (Some(host), false) => {
-                        // ssh war in einer Shell getippt: Shell starten und ssh dort wieder aufrufen
+                        // ssh was typed in a shell: start a shell and run ssh there again
                         let id = self.spawn_command(cwd, None)?;
                         let host = shell_quote(host);
                         let separator = if host.starts_with('-') { "-- " } else { "" };
@@ -921,14 +988,14 @@ impl App {
 
     // --- Hooks ---------------------------------------------------------------
 
-    /// SSH-Host und Gruppe einer Sitzung.
+    /// SSH host and group of a session.
     fn host_context(&self, id: u64) -> (Option<String>, Option<String>) {
         let host = self.ssh_active.get(&id).cloned();
         let group = host.as_ref().and_then(|h| self.ssh_meta.hosts.get(h)).and_then(|m| m.group.clone());
         (host, group)
     }
 
-    /// Führt passende Hooks aus. Tippen und Tabfarbe betreffen die Sitzung `id`.
+    /// Runs matching hooks. Typing and tab color concern the session `id`.
     fn fire_hooks(&mut self, id: u64, trigger: hooks::Trigger, ctx: &hooks::Context) {
         let matching = self.hooks.matching(trigger, ctx);
         for index in matching {
@@ -950,7 +1017,7 @@ impl App {
         }
         if let Some(text) = hook.type_text(ctx) {
             if trigger == hooks::Trigger::Ssh {
-                // Erst tippen, wenn der Login durch ist (siehe send_hook_typing)
+                // Type only once the login is done (see send_hook_typing)
                 self.hook_typing.insert(id, (text, std::time::Instant::now()));
             } else if let Some(terminal) = self.terminals.get(&id) {
                 terminal.input(text.into_bytes());
@@ -958,7 +1025,7 @@ impl App {
         }
     }
 
-    /// SSH-Hooks: neue Verbindungen auslösen, beendete aufräumen.
+    /// SSH hooks: fire for new connections, clean up finished ones.
     fn check_ssh_hooks(&mut self) {
         let started: Vec<(u64, String)> = self
             .ssh_active
@@ -982,8 +1049,8 @@ impl App {
         }
     }
 
-    /// Tippt den Text eines SSH-Hooks, sobald der Login fertig scheint: mindestens 1,5 s
-    /// nach dem Start, seit 0,4 s keine Ausgabe, und keine Passwortabfrage in der Zeile.
+    /// Types an SSH hook's text as soon as the login seems done: at least 1.5 s
+    /// after the start, no output for 0.4 s, and no password prompt in the line.
     fn send_hook_typing(&mut self) {
         let now = std::time::Instant::now();
         let ready: Vec<u64> = self
@@ -1004,7 +1071,7 @@ impl App {
             let line = terminal.current_line_text().to_lowercase();
             let asks = ["password", "passwort", "passphrase", "(yes/no", "verification code"];
             if asks.iter().any(|a| line.contains(a)) {
-                // Nach einer Minute aufgeben
+                // Give up after a minute
                 if self.hook_typing.get(&id).is_some_and(|(_, t)| now.duration_since(*t) > Duration::from_secs(60)) {
                     self.hook_typing.remove(&id);
                 }
@@ -1016,7 +1083,7 @@ impl App {
         }
     }
 
-    /// "cd"-Hooks: Ordnerwechsel erkennen.
+    /// "cd" hooks: detect folder changes.
     fn check_dir_hooks(&mut self) {
         let has_cd = self.hooks.hooks.iter().any(|h| h.trigger() == hooks::Trigger::Cd);
         let changes: Vec<(u64, PathBuf)> = self
@@ -1044,7 +1111,7 @@ impl App {
         sshpanel::color_of(Some(name), &self.theme)
     }
 
-    /// Name einer Sitzung für Meldungen: Tab-Name, SSH-Host oder Titel.
+    /// Name of a session for notifications: tab name, SSH host or title.
     fn session_name(&self, id: u64) -> String {
         if let Some(host) = self.ssh_active.get(&id) {
             return format!("SSH {host}");
@@ -1055,31 +1122,31 @@ impl App {
         }
     }
 
-    /// Fokussierte Sitzung im aktiven Tab
+    /// Focused session in the active tab
     fn focused(&self) -> Option<&Terminal> {
         let id = self.tabs.get(self.active)?.focused_terminal()?;
         self.terminals.get(&id)
     }
 
-    // --- Tabs und Bereiche -------------------------------------------------
+    // --- Tabs and panes -----------------------------------------------------
 
     fn tab_label(&self, tab: &Tab) -> String {
         if let Some(name) = &tab.name {
             return name.clone();
         }
         let focused = tab.focused_terminal();
-        // Bei SSH heißt der Tab wie der Host
+        // With SSH the tab is named like the host
         if let Some(host) = focused.and_then(|id| self.ssh_active.get(&id)) {
             return host.clone();
         }
         focused.and_then(|id| self.titles.get(&id)).cloned().unwrap_or_else(|| "Shell".to_string())
     }
 
-    /// SSH-Host einer Sitzung mit seiner Farbe (Akzentfarbe, wenn keine gewählt).
+    /// SSH host of a session with its color (accent color if none is chosen).
     fn ssh_info(&self, id: u64) -> Option<(String, Color)> {
         let host = self.ssh_active.get(&id)?;
         let name = self.ssh_meta.hosts.get(host).and_then(|m| m.color.as_deref());
-        // Farbe aus einem Hook geht vor der Farbe aus dem SSH-Fenster (Tab, Rahmen und Schild gleich)
+        // A color from a hook beats the color from the SSH window (tab, frame and sign alike)
         let color = self
             .hook_color(id)
             .or_else(|| sshpanel::color_of(name, &self.theme))
@@ -1087,7 +1154,7 @@ impl App {
         Some((host.clone(), color))
     }
 
-    /// Prüft jede Sekunde, in welchen Bereichen ssh läuft (auch selbst getippt).
+    /// Checks every second in which panes ssh is running (also typed by hand).
     fn detect_ssh(&mut self) {
         for (id, terminal) in &self.terminals {
             match ssh::foreground_target(terminal.child_pid()) {
@@ -1110,7 +1177,7 @@ impl App {
         }
     }
 
-    /// Ordner der aktiven Shell, damit neue Tabs/Bereiche dort starten.
+    /// Folder of the active shell, so that new tabs/panes start there.
     fn active_dir(&self) -> Option<PathBuf> {
         let id = self.tabs.get(self.active)?.focused_terminal()?;
         self.terminals.get(&id)?.current_dir()
@@ -1126,7 +1193,7 @@ impl App {
                 Some(id)
             }
             Err(err) => {
-                self.error = Some(format!("Shell konnte nicht gestartet werden: {err}"));
+                self.error = Some(trf!("Could not start the shell: {err}", "Shell konnte nicht gestartet werden: {err}"));
                 None
             }
         }
@@ -1164,7 +1231,7 @@ impl App {
         Some(id)
     }
 
-    // --- SSH-Fenster ---------------------------------------------------------
+    // --- SSH window ----------------------------------------------------------
 
     fn open_ssh(&mut self) -> Task<Message> {
         self.renaming = None;
@@ -1218,7 +1285,7 @@ impl App {
         let group = (!form.group.trim().is_empty()).then(|| form.group.trim().to_string());
         let color = form.color.clone();
 
-        // Verbindungsdaten nur für Hosts schreiben, die Damast verwaltet
+        // Write connection details only for hosts Damast manages
         if host.editable {
             match &original {
                 Some(name) => {
@@ -1233,7 +1300,7 @@ impl App {
                 return;
             }
         }
-        // Zusatzangaben, beim Umbenennen mitnehmen
+        // Extra data, carry it over when renaming
         let mut meta = original.as_ref().and_then(|o| self.ssh_meta.hosts.remove(o)).unwrap_or_default();
         meta.group = group;
         meta.color = color;
@@ -1245,8 +1312,8 @@ impl App {
         panel.selected = panel.ordered(&self.ssh_meta).iter().position(|(_, h)| h.alias == host.alias).unwrap_or(0);
     }
 
-    /// Schließt den Bereich einer Sitzung; leere Tabs verschwinden,
-    /// ohne Tabs schließt sich das Fenster.
+    /// Closes the pane of a session; empty tabs disappear,
+    /// without tabs the window closes.
     fn close_terminal(&mut self, id: u64) -> Task<Message> {
         self.terminals.remove(&id);
         self.titles.remove(&id);
@@ -1287,7 +1354,7 @@ impl App {
         self.tabs.remove(index);
         self.renaming = None;
         if self.tabs.is_empty() {
-            // Drop-down bleibt im Hintergrund bereit, beim nächsten Einblenden gibt es einen neuen Tab
+            // The drop-down stays ready in the background, the next time it is shown there is a new tab
             if self.is_dropdown() {
                 return self.window.map(window::close).unwrap_or_else(Task::none);
             }
@@ -1305,7 +1372,7 @@ impl App {
         }
     }
 
-    /// Alle Sitzungen, die eine Eingabe bekommen: bei Sync alle im Tab.
+    /// All sessions that receive input: with sync all in the tab.
     fn input_targets(&self, id: u64) -> Vec<u64> {
         match self.tabs.iter().find(|t| t.pane_of(id).is_some()) {
             Some(tab) if tab.sync => tab.terminal_ids(),
@@ -1313,19 +1380,19 @@ impl App {
         }
     }
 
-    // --- Nachrichten -------------------------------------------------------
+    // --- Messages ------------------------------------------------------------
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle_message(message);
-        // Was man sieht, braucht keinen Hinweis mehr
+        // What you can see needs no notice any more
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.badge = None;
         }
         task
     }
 
-    /// Tippt wartende Befehle, sobald die Shell ihren Prompt zeigt
-    /// (ohne Shell-Integration nach 2 Sekunden).
+    /// Types waiting commands as soon as the shell shows its prompt
+    /// (without shell integration after 2 seconds).
     fn send_pending_input(&mut self) {
         if self.pending_input.is_empty() {
             return;
@@ -1343,9 +1410,9 @@ impl App {
         }
     }
 
-    /// Setzt einen Hinweis am Tab einer Sitzung, wenn der Tab gerade nicht sichtbar ist.
+    /// Sets a notice on the tab of a session if that tab is not visible right now.
     fn mark_tab(&mut self, id: u64, badge: tabbar::Badge) -> bool {
-        // Gerade gestartete Bereiche zeichnen ihren Prompt, das ist keine Neuigkeit
+        // Newly started panes draw their prompt, that is no news
         if badge == tabbar::Badge::Activity && self.terminals.get(&id).is_some_and(|t| t.age() < Duration::from_secs(3))
         {
             return false;
@@ -1359,7 +1426,7 @@ impl App {
         true
     }
 
-    /// Desktop-Meldung, höchstens alle 3 Sekunden je Sitzung. Lässt die Taskleiste blinken.
+    /// Desktop notification, at most every 3 seconds per session. Makes the taskbar flash.
     fn desktop_notify(&mut self, id: u64, title: &str, body: &str, icon: &str) -> Task<Message> {
         let now = std::time::Instant::now();
         if self.last_notified.get(&id).is_some_and(|last| now.duration_since(*last) < Duration::from_secs(3)) {
@@ -1414,7 +1481,7 @@ impl App {
                 }
             }
             Message::MonitorSize(size) => {
-                debug_log!("Bildschirmgröße laut Fenster: {size:?}");
+                debug_log!("screen size according to window: {size:?}");
                 if let Some(size) = size {
                     self.monitor = Some(size);
                 }
@@ -1424,12 +1491,12 @@ impl App {
                     let target = self.dropdown_size();
                     let monitor = self.monitor.unwrap_or(target);
                     let x = ((monitor.width - target.width) / 2.0).max(0.0);
-                    // Position wirkt nur unter X11; unter Wayland setzt sie die KWin-Regel
+                    // Position only works on X11; on Wayland the KWin rule sets it
                     return Task::batch([window::resize(id, target), window::move_to(id, iced::Point::new(x, 0.0))]);
                 }
             }
             Message::Remote(command) => {
-                debug_log!("Steuerbefehl: {command}");
+                debug_log!("control command: {command}");
                 match command.as_str() {
                     "toggle" => return self.toggle_window(false),
                     "show" => return self.toggle_window(true),
@@ -1497,7 +1564,7 @@ impl App {
             }
             Message::TabHovered(hovered) => {
                 self.hovered_tab = hovered;
-                // Tab mit gedrückter Maus verschieben
+                // Move a tab while the mouse is pressed
                 if let (Some(from), Some(to)) = (self.dragging_tab, hovered)
                     && from != to
                     && from < self.tabs.len()
@@ -1529,7 +1596,7 @@ impl App {
                     && let Some(tab) = self.tabs.get_mut(index)
                 {
                     let value = value.trim();
-                    // Leerer Name = wieder automatischer Titel
+                    // Empty name = automatic title again
                     tab.name = (!value.is_empty()).then(|| value.to_string());
                 }
             }
@@ -1582,11 +1649,11 @@ impl App {
                 self.check_ssh_hooks();
                 self.check_dir_hooks();
                 self.send_hook_typing();
-                // Neue Ausgabe verschiebt die Treffer, also neu suchen
+                // New output shifts the matches, so search again
                 self.search_update(true);
                 self.send_pending_input();
                 self.save_session();
-                // Bilder, die aus dem Verlauf gefallen sind, aus dem Speicher werfen
+                // Drop images that fell out of the history from memory
                 self.ticks = self.ticks.wrapping_add(1);
                 if self.ticks.is_multiple_of(5) {
                     for terminal in self.terminals.values() {
@@ -1675,7 +1742,7 @@ impl App {
             }
             Message::SshKey(label) => {
                 if let Some(form) = self.ssh_panel.as_mut().and_then(|p| p.form.as_mut()) {
-                    form.identity = if label.starts_with("Keiner") {
+                    form.identity = if label == sshpanel::no_key_label() {
                         None
                     } else {
                         Some(label.trim_end_matches(" (PuTTY)").to_string())
@@ -1771,7 +1838,7 @@ impl App {
                     self.config_error = Some(err);
                 }
                 self.config_modified = config::last_modified();
-                // Auswahl bleibt auf demselben Theme, auch wenn es in der Liste wandert
+                // The selection stays on the same theme, even if it moves in the list
                 if let Some(current) = current {
                     let index = self.picker_entries().iter().position(|t| t.id == current).unwrap_or(0);
                     if let Some(picker) = &mut self.picker {
@@ -1887,7 +1954,7 @@ impl App {
             Action::ZoomIn => self.font_size = (self.font_size + 1.0).min(MAX_FONT_SIZE),
             Action::ZoomOut => self.font_size = (self.font_size - 1.0).max(MIN_FONT_SIZE),
             Action::ZoomReset => self.font_size = self.config.font_size,
-            // Per Taste erledigt das Terminal-Widget diese selbst, hier kommen sie aus der Palette
+            // With a key the terminal widget does this itself, here they come from the palette
             Action::Copy => {
                 let text = self
                     .focused()
@@ -1898,7 +1965,7 @@ impl App {
             }
             Action::Ai => {
                 if let Some(id) = self.focused().map(|t| t.id) {
-                    // Nochmal drücken schließt die Leiste
+                    // Pressing again closes the bar
                     if self.ai.as_ref().is_some_and(|b| b.terminal == id && !b.is_modal()) {
                         self.ai = None;
                         return Task::none();
@@ -1944,7 +2011,7 @@ impl App {
                 Task::none()
             }
             Notice::CommandFinished { command, exit, duration } => {
-                // Neu installierte Programme sollen sofort grün erscheinen
+                // Newly installed programs should show up green right away
                 highlight::refresh_executables();
                 let badge = if *exit == 0 { tabbar::Badge::Done } else { tabbar::Badge::Failed };
                 let hidden = self.mark_tab(id, badge);
@@ -1961,7 +2028,7 @@ impl App {
                 self.fire_hooks(id, hooks::Trigger::Finished, &ctx);
                 let limit = self.config.notify_after;
                 if limit > 0 && duration.as_secs() >= limit && (!self.window_focused || hidden) {
-                    let (title, body, icon) = command_message(command.as_deref().unwrap_or("Befehl"), *exit, *duration);
+                    let (title, body, icon) = command_message(command.as_deref().unwrap_or(tr!("Command", "Befehl")), *exit, *duration);
                     return self.desktop_notify(id, &title, &body, icon);
                 }
                 Task::none()
@@ -2005,7 +2072,7 @@ impl App {
                 let hidden = self.mark_tab(id, tabbar::Badge::Bell);
                 if !self.window_focused || hidden {
                     let name = self.session_name(id);
-                    return self.desktop_notify(id, "🔔 Glocke", &name, "dialog-information");
+                    return self.desktop_notify(id, tr!("🔔 Bell", "🔔 Glocke"), &name, "dialog-information");
                 }
             }
             _ => {}
@@ -2044,7 +2111,7 @@ impl App {
         Task::none()
     }
 
-    // --- Ansicht -----------------------------------------------------------
+    // --- View --------------------------------------------------------------
 
     fn view(&self, _window: window::Id) -> Element<'_, Message> {
         let Some(tab) = self.tabs.get(self.active) else {
@@ -2117,7 +2184,7 @@ impl App {
                 }
                 None => container(text("")).into(),
             };
-            // Ohne eigenen Hintergrund (sonst liegt eine zweite Farbschicht unter dem Terminal)
+            // No own background (otherwise a second color layer lies under the terminal)
             pane_grid::Content::new(content).style(|_| container::Style::default())
         })
         .spacing(SPLIT_WIDTH)
@@ -2134,8 +2201,8 @@ impl App {
             }
         });
 
-        // Kein eigener Hintergrund: die Bereiche zeichnen Hintergrund und Trennlinien selbst,
-        // sonst lägen zwei Farbschichten übereinander und die Transparenz wäre ungleichmäßig
+        // No own background: the panes draw background and dividers themselves,
+        // otherwise two color layers would lie on top of each other and the transparency would be uneven
         let body = container(grid).width(Length::Fill).height(Length::Fill);
 
         let mut main = column![bar];
@@ -2215,7 +2282,7 @@ impl App {
         if self.is_dropdown() {
             subscriptions.push(Subscription::run(dropdown::listen));
         }
-        // Animierte Bilder im sichtbaren Tab: regelmäßig neu zeichnen
+        // Animated images in the visible tab: redraw regularly
         let animated = self.window.is_some()
             && self.tabs.get(self.active).is_some_and(|tab| {
                 tab.terminal_ids().iter().any(|id| self.terminals.get(id).is_some_and(|t| t.images().has_animation()))
@@ -2258,7 +2325,7 @@ fn global_event(event: iced::Event, _status: event::Status, _window: window::Id)
     if let iced::Event::Window(window_event) = &event
         && !matches!(window_event, window::Event::RedrawRequested(_))
     {
-        debug_log!("Fensterereignis: {window_event:?}");
+        debug_log!("window event: {window_event:?}");
     }
     match event {
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::MouseReleased),
@@ -2272,8 +2339,8 @@ fn global_event(event: iced::Event, _status: event::Status, _window: window::Id)
     }
 }
 
-/// Pfeiltasten im Theme-Wähler (das Suchfeld hat dabei den Fokus).
-/// Tasten im SSH-Fenster (das Suchfeld hat dabei den Fokus).
+/// Arrow keys in the theme picker (the search field has the focus).
+/// Keys in the SSH window (the search field has the focus).
 fn ssh_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     use keyboard::key::Named;
     let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else { return None };
@@ -2289,7 +2356,7 @@ fn ssh_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> 
     }
 }
 
-/// Tab springt im SSH-Formular ins nächste Feld.
+/// Tab jumps to the next field in the SSH form.
 fn ssh_form_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else { return None };
     match key {
@@ -2298,7 +2365,7 @@ fn ssh_form_keys(event: iced::Event, _status: event::Status, _window: window::Id
     }
 }
 
-/// Rückfrage: J/Y führt aus, N/Enter/Esc bricht ab (Enter absichtlich "nein").
+/// Confirmation: J/Y runs, N/Enter/Esc cancels (Enter deliberately means "no").
 fn confirm_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event else { return None };
     match key {
@@ -2311,14 +2378,14 @@ fn confirm_keys(event: iced::Event, _status: event::Status, _window: window::Id)
     }
 }
 
-/// Fenster für die Rückfrage eines "before"-Hooks.
+/// Window for the confirmation of a "before" hook.
 fn confirm_view<'a>(message: &'a str, theme: &'a Theme) -> Element<'a, Message> {
     use iced::widget::{button, row};
     let fg = to_iced(theme.foreground);
     let warn = to_iced(theme.ansi[1]);
     let muted = to_iced(theme.muted);
     let mut lines = message.lines();
-    let title = lines.next().unwrap_or("Wirklich ausführen?");
+    let title = lines.next().unwrap_or(tr!("Really run this?", "Wirklich ausführen?"));
     let detail: Vec<&str> = lines.collect();
     let mut content = column![text(title).font(widget::FONT).size(15).color(fg)].spacing(10);
     if !detail.is_empty() {
@@ -2346,12 +2413,12 @@ fn confirm_view<'a>(message: &'a str, theme: &'a Theme) -> Element<'a, Message> 
         )
     };
     content =
-        content.push(text("J = ausführen · N, Enter oder Esc = abbrechen").font(widget::FONT).size(11).color(muted));
+        content.push(text(tr!("Y = run · N, Enter or Esc = cancel", "J = ausführen · N, Enter oder Esc = abbrechen")).font(widget::FONT).size(11).color(muted));
     content = content.push(
         row![
             iced::widget::Space::new().width(Length::Fill),
-            styled("Abbrechen", false, muted),
-            styled("Ausführen", true, warn)
+            styled(tr!("Cancel", "Abbrechen"), false, muted),
+            styled(tr!("Run", "Ausführen"), true, warn)
         ]
         .spacing(10),
     );
@@ -2359,7 +2426,7 @@ fn confirm_view<'a>(message: &'a str, theme: &'a Theme) -> Element<'a, Message> 
     sshpanel::overlay(panel.into(), Message::ConfirmAnswer(false))
 }
 
-/// Enter in der Suche: nach oben, mit Shift nach unten. F3 ebenso.
+/// Enter in the search: up, with Shift down. F3 the same.
 fn search_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     use keyboard::key::Named;
     let iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), modifiers, .. }) = event
@@ -2372,7 +2439,7 @@ fn search_keys(event: iced::Event, _status: event::Status, _window: window::Id) 
     }
 }
 
-/// Pfeiltasten in der Befehlspalette (Enter erledigt das Suchfeld).
+/// Arrow keys in the command palette (the search field handles Enter).
 fn palette_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     use keyboard::key::Named;
     let iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(named), .. }) = event else {
@@ -2401,7 +2468,7 @@ fn picker_keys(event: iced::Event, _status: event::Status, _window: window::Id) 
     }
 }
 
-/// Kanal für Ereignisse aller Terminal-Sitzungen.
+/// Channel for events of all terminal sessions.
 fn pty_events() -> impl futures::Stream<Item = Message> {
     iced::stream::channel(256, async |mut output| {
         let (sender, mut receiver) = mpsc::unbounded();
@@ -2414,8 +2481,8 @@ fn pty_events() -> impl futures::Stream<Item = Message> {
     })
 }
 
-/// Bereinigt Titel von Programmen: keine Steuer- und Bildzeichen,
-/// begrenzte Länge (sonst blähen z. B. Emoji-Symbole die Tab-Leiste auf).
+/// Cleans up titles from programs: no control or picture characters,
+/// limited length (otherwise e.g. emoji symbols bloat the tab bar).
 fn clean_title(title: &str) -> String {
     let cleaned: String = title
         .chars()
@@ -2426,7 +2493,7 @@ fn clean_title(title: &str) -> String {
     if shortened.is_empty() { "Shell".to_string() } else { shortened }
 }
 
-/// Für die Shell sicher in einfache Anführungszeichen gesetzt.
+/// Safely put in single quotes for the shell.
 fn shell_quote(text: &str) -> String {
     if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "@._-:".contains(c)) {
         return text.to_string();
@@ -2434,19 +2501,19 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// Text der Meldung für einen fertigen Befehl: (Titel, Text, Symbol).
+/// Text of the notification for a finished command: (title, text, icon).
 fn command_message(command: &str, exit: i32, duration: Duration) -> (String, String, &'static str) {
     let short: String = command.chars().take(60).collect();
     let secs = duration.as_secs();
     let time = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
     if exit == 0 {
-        (format!("✓ Fertig nach {time}"), short, "dialog-information")
+        (trf!("✓ Done after {time}", "✓ Fertig nach {time}"), short, "dialog-information")
     } else {
-        (format!("✗ Fehler {exit} nach {time}"), short, "dialog-error")
+        (trf!("✗ Error {exit} after {time}", "✗ Fehler {exit} nach {time}"), short, "dialog-error")
     }
 }
 
-/// Desktop-Benachrichtigung über notify-send (KDE, GNOME ...), falls vorhanden.
+/// Desktop notification via notify-send (KDE, GNOME ...), if available.
 fn send_notification(title: &str, body: &str, icon: &str) {
     let _ = std::process::Command::new("notify-send")
         .args(["--app-name=Damast", "--icon", icon, title, body])
@@ -2455,15 +2522,15 @@ fn send_notification(title: &str, body: &str, icon: &str) {
         .spawn();
 }
 
-// --- KI ------------------------------------------------------------------------------------
+// --- AI ------------------------------------------------------------------------------------
 
-/// Was an die KI gehen soll
+/// What should go to the AI
 enum AiSource {
-    /// Strg+Shift+A: Markierung, "#"-Zeile, markierter oder letzter Befehl
+    /// Ctrl+Shift+A: selection, "#" line, selected or last command
     Auto,
-    /// Ein bestimmter Befehlsblock
+    /// A specific command block
     Block(u64),
-    /// "# Beschreibung" in der Eingabezeile
+    /// "# description" in the input line
     Command,
 }
 
@@ -2471,7 +2538,11 @@ impl App {
     fn ai_settings(&self) -> Result<ai::Settings, String> {
         match ai::Provider::from_config(&self.config.ai_provider)? {
             Some(provider) => Ok(ai::Settings::new(provider, &self.config.ai_model, &self.config.ai_url)),
-            None => Err("Die KI ist ausgeschaltet (ai_provider = \"off\" in der config.toml).".to_string()),
+            None => Err(tr!(
+                "The AI is switched off (ai_provider = \"off\" in config.toml).",
+                "Die KI ist ausgeschaltet (ai_provider = \"off\" in der config.toml)."
+            )
+            .to_string()),
         }
     }
 
@@ -2485,7 +2556,7 @@ impl App {
         ai::Context { shell, os: ai::system_name(), remote: self.ssh_active.contains_key(&id) }
     }
 
-    /// Leiste mit einer Meldung (ohne Anfrage) zeigen.
+    /// Show the bar with a message (without a request).
     fn ai_message(&mut self, terminal: u64, title: &str, state: aiview::State) {
         let settings = self
             .ai_settings()
@@ -2493,25 +2564,26 @@ impl App {
         self.ai = Some(aiview::Bar { terminal, request: 0, title: title.to_string(), settings, prompt: None, state });
     }
 
-    /// Anfrage zusammenstellen und (nach Vorschau) senden.
+    /// Put the request together and send it (after the preview).
     fn ai_start(&mut self, id: u64, source: AiSource) -> Task<Message> {
         let Some(terminal) = self.terminals.get(&id) else { return Task::none() };
         let settings = match self.ai_settings() {
             Ok(settings) => settings,
             Err(err) => {
-                self.ai_message(id, "KI", aiview::State::Error(err));
+                self.ai_message(id, tr!("AI", "KI"), aiview::State::Error(err));
                 return Task::none();
             }
         };
-        // Gesperrte SSH-Gruppen: aus dieser Sitzung geht nichts raus
+        // Blocked SSH groups: nothing leaves this session
         let (_, group) = self.host_context(id);
         if let Some(group) = group
             && self.config.ai_blocked_groups.iter().any(|g| g.eq_ignore_ascii_case(&group))
         {
             self.ai_message(
                 id,
-                "KI gesperrt",
-                aiview::State::Error(format!(
+                tr!("AI blocked", "KI gesperrt"),
+                aiview::State::Error(trf!(
+                    "The AI is blocked for the SSH group “{group}” (ai_blocked_groups), nothing is sent.",
                     "In der SSH-Gruppe „{group}“ ist die KI gesperrt (ai_blocked_groups), es wird nichts gesendet."
                 )),
             );
@@ -2541,7 +2613,7 @@ impl App {
                 } else if let Some(d) = description {
                     (Some(ai::command_prompt(&d, &ctx)), false)
                 } else {
-                    // Markierter Befehl, sonst der zuletzt beendete
+                    // Selected command, otherwise the last finished one
                     let block = terminal.selected_block().or_else(|| {
                         let shell = terminal.shell();
                         shell.blocks.iter().filter(|(_, b)| b.exit.is_some() && b.command.is_some()).map(|(id, _)| *id).max()
@@ -2553,11 +2625,15 @@ impl App {
         let Some(prompt) = prompt else {
             self.ai_message(
                 id,
-                "KI",
+                tr!("AI", "KI"),
                 aiview::State::Error(
-                    "Nichts zum Senden: Text markieren, einen Befehl auswählen (Klick in den linken Rand) \
-                     oder „# Beschreibung“ tippen und Strg+Enter."
-                        .to_string(),
+                    tr!(
+                        "Nothing to send: select text, select a command (click the left margin) \
+                         or type “# description” and press Ctrl+Enter.",
+                        "Nichts zum Senden: Text markieren, einen Befehl auswählen (Klick in den linken Rand) \
+                         oder „# Beschreibung“ tippen und Strg+Enter."
+                    )
+                    .to_string(),
                 ),
             );
             return Task::none();
@@ -2580,7 +2656,7 @@ impl App {
         if preview { Task::none() } else { self.ai_send() }
     }
 
-    /// Anfrage der Leiste abschicken (im Hintergrund).
+    /// Send the bar's request (in the background).
     fn ai_send(&mut self) -> Task<Message> {
         self.ai_requests += 1;
         let request = self.ai_requests;
@@ -2589,15 +2665,15 @@ impl App {
         bar.request = request;
         bar.state = aiview::State::Waiting;
         let settings = bar.settings.clone();
-        debug_log!("KI-Anfrage {request} an {} ({})", settings.provider.label(), settings.model);
+        debug_log!("AI request {request} to {} ({})", settings.provider.label(), settings.model);
         Task::perform(
             async move {
                 let (tx, rx) = futures::channel::oneshot::channel();
-                // Eigener Thread: Schlüsselbund (D-Bus) und HTTP blockieren
+                // Own thread: keyring (D-Bus) and HTTP block
                 std::thread::spawn(move || {
                     let _ = tx.send(ai::ask(&settings, &prompt));
                 });
-                rx.await.unwrap_or_else(|_| Err(ai::Failure::Other("Anfrage abgebrochen".to_string())))
+                rx.await.unwrap_or_else(|_| Err(ai::Failure::Other(tr!("Request cancelled", "Anfrage abgebrochen").to_string())))
             },
             move |result| Message::AiResult(request, result),
         )
@@ -2672,10 +2748,11 @@ impl App {
             Message::AiKeySaved(request, result) => {
                 let Some(bar) = self.ai.as_mut().filter(|b| b.request == request) else { return Task::none() };
                 match result {
-                    // Wartende Anfrage gleich abschicken
+                    // Send the waiting request right away
                     Ok(()) if bar.prompt.is_some() => return self.ai_send(),
                     Ok(()) => {
-                        bar.state = aiview::State::Info(format!(
+                        bar.state = aiview::State::Info(trf!(
+                            "Key for {} saved in KWallet.",
                             "Schlüssel für {} in KWallet gespeichert.",
                             bar.settings.provider.label()
                         ))
@@ -2689,8 +2766,8 @@ impl App {
                         && !command.starts_with('#')
                         && let Some(terminal) = self.terminals.get(&bar.terminal)
                     {
-                        // Ans Zeilenende, Zeile leeren, Befehl einfügen. Enter drückt der Benutzer.
-                        // Getippt statt eingefügt (sonst markiert bash den Text als Einfügung)
+                        // Go to the end of the line, clear it, insert the command. The user presses Enter.
+                        // Typed instead of pasted (otherwise bash marks the text as pasted)
                         let mut bytes = b"\x05\x15".to_vec();
                         bytes.extend_from_slice(command.as_bytes());
                         terminal.input(bytes);
@@ -2710,20 +2787,20 @@ impl App {
                 let keep = self.ai.as_ref().and_then(|b| b.prompt.clone());
                 match self.ai_settings() {
                     Ok(settings) if !settings.provider.needs_key() => {
-                        self.ai_message(id, "KI", aiview::State::Info("Ollama braucht keinen Schlüssel.".to_string()));
+                        self.ai_message(id, tr!("AI", "KI"), aiview::State::Info(tr!("Ollama needs no key.", "Ollama braucht keinen Schlüssel.").to_string()));
                     }
                     Ok(settings) => {
                         self.ai = Some(aiview::Bar {
                             terminal: id,
                             request: 0,
-                            title: "Schlüssel hinterlegen".to_string(),
+                            title: tr!("Set API key", "Schlüssel hinterlegen").to_string(),
                             settings,
                             prompt: keep,
                             state: aiview::State::Preview,
                         });
                         return self.ai_need_key(None);
                     }
-                    Err(err) => self.ai_message(id, "KI", aiview::State::Error(err)),
+                    Err(err) => self.ai_message(id, tr!("AI", "KI"), aiview::State::Error(err)),
                 }
             }
             Message::AiDeleteKey => {
@@ -2731,7 +2808,7 @@ impl App {
                 match self.ai_settings() {
                     Ok(settings) => {
                         let provider = settings.provider;
-                        self.ai_message(id, "Schlüssel löschen", aiview::State::Waiting);
+                        self.ai_message(id, tr!("Delete API key", "Schlüssel löschen"), aiview::State::Waiting);
                         return Task::perform(
                             async move {
                                 let (tx, rx) = futures::channel::oneshot::channel();
@@ -2743,13 +2820,14 @@ impl App {
                             Message::AiKeyDeleted,
                         );
                     }
-                    Err(err) => self.ai_message(id, "KI", aiview::State::Error(err)),
+                    Err(err) => self.ai_message(id, tr!("AI", "KI"), aiview::State::Error(err)),
                 }
             }
             Message::AiKeyDeleted(result) => {
                 if let Some(bar) = self.ai.as_mut() {
                     bar.state = match result {
-                        Ok(()) => aiview::State::Info(format!(
+                        Ok(()) => aiview::State::Info(trf!(
+                            "Key for {} deleted from KWallet.",
                             "Schlüssel für {} aus KWallet gelöscht.",
                             bar.settings.provider.label()
                         )),
@@ -2763,7 +2841,7 @@ impl App {
     }
 }
 
-/// Enter in der KI-Leiste: Vorschau senden bzw. Befehl übernehmen.
+/// Enter in the AI bar: send the preview or accept the command.
 fn ai_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
     match event {
         iced::Event::Keyboard(keyboard::Event::KeyPressed {

@@ -1,13 +1,13 @@
-//! Shell-Integration: Damast erkennt Prompt, Eingabe, Befehl und Exit-Code.
+//! Shell integration: Damast recognizes prompt, input, command and exit code.
 //!
-//! Beim Start der Shell wird automatisch ein kleines Skript geladen (für bash,
-//! zsh und fish), ohne dass die eigene .bashrc geändert werden muss. Das Skript
-//! sendet unsichtbare Markierungen (OSC 133 und Damasts eigenes OSC 6973).
+//! When the shell starts, a small script is loaded automatically (for bash,
+//! zsh and fish), without changing your own .bashrc. The script
+//! sends invisible marks (OSC 133 and Damast's own OSC 6973).
 //!
-//! Damast fängt diese Markierungen ab, bevor der Terminal-Parser sie sieht, und
-//! übersetzt sie in unsichtbare Links an den Zeichen von Prompt und Ausgabe.
-//! Diese Links wandern mit dem Zeichenraster mit (Scrollen, Umbruch, Größe),
-//! dadurch weiß Damast jederzeit, wo welcher Befehl beginnt.
+//! Damast intercepts these marks before the terminal parser sees them and
+//! turns them into invisible links on the cells of prompt and output.
+//! These links move with the cell grid (scrolling, wrapping, resizing),
+//! so Damast always knows where each command starts.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -24,8 +24,8 @@ use polling::{Event as PollingEvent, PollMode, Poller};
 use crate::graphics::{self, SharedImages};
 use crate::terminal::{Notice, PtyEvent};
 
-/// Präfix der unsichtbaren Links für Prompts ("dmst-p-<n>") und Ausgaben ("dmst-o-<n>").
-/// Kein Doppelpunkt: der trennt in OSC 8 die Parameter.
+/// Prefix of the invisible links for prompts ("dmst-p-<n>") and outputs ("dmst-o-<n>").
+/// No colon: in OSC 8 it separates the parameters.
 pub const PROMPT_LINK: &str = "dmst-p-";
 pub const OUTPUT_LINK: &str = "dmst-o-";
 
@@ -37,7 +37,7 @@ pub enum ShellKind {
     Other,
 }
 
-/// Informationen zu einem Befehl (ein Block = Prompt + Befehl + Ausgabe).
+/// Information about a command (one block = prompt + command + output).
 #[derive(Debug, Clone, Default)]
 pub struct Block {
     pub command: Option<String>,
@@ -52,20 +52,20 @@ impl Block {
     }
 }
 
-/// Was Damast über die laufende Shell weiß.
+/// What Damast knows about the running shell.
 #[derive(Debug, Default)]
 pub struct ShellState {
-    /// Mindestens eine Markierung kam an (Integration aktiv)
+    /// At least one mark arrived (integration active)
     pub integrated: bool,
     pub kind: Option<ShellKind>,
-    /// Nummer des aktuellen Prompts
+    /// Number of the current prompt
     pub current: u64,
-    /// Zwischen Ende des Prompts und Start eines Befehls: der Benutzer tippt
+    /// Between the end of the prompt and the start of a command: the user is typing
     pub prompt_active: bool,
     pub blocks: HashMap<u64, Block>,
-    /// Aliase und Funktionen der Shell (für das Highlighting)
+    /// Aliases and functions of the shell (for highlighting)
     pub names: HashSet<String>,
-    /// PATH der Shell (kann sich von dem von Damast unterscheiden)
+    /// PATH of the shell (may differ from Damast's)
     pub path: Option<String>,
     next: u64,
     output_open: bool,
@@ -75,7 +75,7 @@ impl ShellState {
     fn new_prompt(&mut self) -> u64 {
         self.next += 1;
         self.current = self.next;
-        // Alte Einträge entfernen, damit der Speicher nicht wächst
+        // Remove old entries so that memory does not grow
         if self.blocks.len() > 4000 {
             let limit = self.next.saturating_sub(3000);
             self.blocks.retain(|id, _| *id >= limit);
@@ -86,7 +86,7 @@ impl ShellState {
 
 pub type SharedState = Arc<Mutex<ShellState>>;
 
-// --- Start der Shell mit Integration -----------------------------------------
+// --- Starting the shell with integration --------------------------------------
 
 pub struct Launch {
     pub shell: Option<tty::Shell>,
@@ -94,7 +94,7 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// Einen bestimmten Befehl starten (Argumente bleiben unverändert).
+    /// Start a specific command (arguments stay unchanged).
     pub fn command(program: String, args: Vec<String>) -> Self {
         let mut env = HashMap::new();
         env.insert("DAMAST_STATE".to_string(), state_dir().display().to_string());
@@ -113,7 +113,7 @@ pub fn state_dir() -> PathBuf {
     dirs::state_dir().or_else(dirs::data_dir).unwrap_or_else(|| PathBuf::from("/tmp")).join("damast")
 }
 
-/// Schreibt die Integrationsskripte (bei jedem Start, damit Updates ankommen).
+/// Writes the integration scripts (on every start, so that updates arrive).
 pub fn install_scripts() {
     let dir = integration_dir();
     let files: [(&str, &str); 4] = [
@@ -134,8 +134,8 @@ pub fn install_scripts() {
     let _ = std::fs::create_dir_all(state_dir());
 }
 
-/// Teilt dem Integrationsskript den gewünschten Prompt-Stil mit
-/// (wird beim nächsten Prompt übernommen, ohne Neustart).
+/// Tells the integration script the desired prompt style
+/// (applied at the next prompt, without a restart).
 pub fn write_prompt_style(style: &str) {
     let path = state_dir().join("prompt");
     if std::fs::read_to_string(&path).ok().as_deref().map(str::trim) != Some(style) {
@@ -152,7 +152,7 @@ fn kind_of(program: &str) -> ShellKind {
     }
 }
 
-/// Bestimmt Shell, Argumente und Umgebung, inklusive Integration.
+/// Determines shell, arguments and environment, including the integration.
 pub fn launch(configured: &str, integration: bool) -> Launch {
     let mut parts = configured.split_whitespace().map(str::to_string);
     let program = parts.next();
@@ -168,7 +168,7 @@ pub fn launch(configured: &str, integration: bool) -> Launch {
     }
     let dir = integration_dir();
 
-    // Integration nur, wenn keine eigenen Argumente angegeben wurden
+    // Integration only if no custom arguments were given
     if !integration || !args.is_empty() {
         return Launch { shell: Some(tty::Shell::new(program, args)), env };
     }
@@ -193,10 +193,10 @@ pub fn launch(configured: &str, integration: bool) -> Launch {
     Launch { shell: Some(tty::Shell::new(program, args)), env }
 }
 
-// --- PTY mit Markierungs-Erkennung --------------------------------------------
+// --- PTY with mark detection ---------------------------------------------------
 
-/// Hülle um das PTY von alacritty: liest die Ausgabe der Shell, übersetzt die
-/// Markierungen und reicht alles andere unverändert weiter.
+/// Wrapper around alacritty's PTY: reads the shell's output, translates the
+/// marks and passes everything else on unchanged.
 pub struct MarkingPty {
     inner: tty::Pty,
     reader: MarkReader,
@@ -272,39 +272,39 @@ impl OnResize for MarkingPty {
 
 pub struct MarkReader {
     file: File,
-    /// Angefangener Anfang einer Sequenz vom Ende des letzten Lesens
+    /// Started beginning of a sequence from the end of the last read
     carry: Vec<u8>,
     tmp: Vec<u8>,
     state: SharedState,
     id: u64,
     sender: UnboundedSender<PtyEvent>,
     images: SharedImages,
-    /// Sequenz, die gerade eingesammelt wird (kann über viele Lesevorgänge gehen)
+    /// Sequence being collected right now (can span many reads)
     collecting: Option<Collect>,
-    /// Fertige Ausgabe, die nicht mehr in den Puffer des Parsers gepasst hat
+    /// Finished output that did not fit into the parser's buffer any more
     pending_out: Vec<u8>,
-    /// Kitty: Bild in mehreren Teilen (m=1), schon dekodiert. Jedes Teil ist für sich
-    /// base64-kodiert (manche Programme füllen jedes Teil mit "=" auf).
+    /// Kitty: image in several chunks (m=1), already decoded. Each chunk is
+    /// base64-encoded on its own (some programs pad every chunk with "=").
     kitty_chunks: Option<KittyChunks>,
-    /// iTerm2: Bild in mehreren Teilen (MultipartFile/FilePart/FileEnd)
+    /// iTerm2: image in several parts (MultipartFile/FilePart/FileEnd)
     iterm_parts: Option<(String, Vec<u8>)>,
-    /// Sichtbarer Text der aktuellen Zeile (für Ausgabe-Hooks)
+    /// Visible text of the current line (for output hooks)
     line: LineScanner,
 }
 
-/// Sammelt sichtbaren Text Zeile für Zeile (Steuersequenzen werden übersprungen).
+/// Collects visible text line by line (control sequences are skipped).
 #[derive(Default)]
 struct LineScanner {
     text: String,
-    /// 0 = Text, 1 = nach ESC, 2 = CSI, 3 = OSC/DCS/APC (bis BEL oder ESC \\)
+    /// 0 = text, 1 = after ESC, 2 = CSI, 3 = OSC/DCS/APC (until BEL or ESC \\)
     state: u8,
     pending: Vec<u8>,
-    /// Prompt oder getippte Eingabe (Shell-Integration): diese Zeilen sind keine Ausgabe
+    /// Prompt or typed input (shell integration): these lines are not output
     in_prompt: bool,
 }
 
 impl LineScanner {
-    /// Gibt fertige Ausgabezeilen zurück (Prompt- und Eingabezeilen nicht).
+    /// Returns finished output lines (not prompt and input lines).
     fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
         let in_prompt = self.in_prompt;
         let lines = self.scan(bytes);
@@ -349,13 +349,13 @@ impl LineScanner {
                     if b == 0x07 {
                         self.state = 0;
                     } else if b == 0x1b {
-                        // ESC \\ beendet die Sequenz; das "\\" wird im Zustand 1 übersprungen
+                        // ESC \\ ends the sequence; the "\\" is skipped in state 1
                         self.state = 1;
                     }
                 }
             }
             if self.state == 0 && b >= 0x20 && b != 0x7f {
-                // Mehrbyte-Zeichen erst als Ganzes übernehmen
+                // Take multi-byte characters only as a whole
                 if let Ok(text) = std::str::from_utf8(&self.pending) {
                     self.text.push_str(text);
                     self.pending.clear();
@@ -371,16 +371,16 @@ impl LineScanner {
     }
 }
 
-/// Kitty-Bild, das in Teilen ankommt.
+/// Kitty image arriving in chunks.
 struct KittyChunks {
     command: graphics::KittyCommand,
     data: Vec<u8>,
-    /// Base64-Zeichen, die noch keine volle Vierergruppe ergeben (Teile an beliebiger Stelle getrennt)
+    /// Base64 characters that do not form a full group of four yet (chunks split anywhere)
     rest: Vec<u8>,
 }
 
-/// Dekodiert ein Teil. Volle Vierergruppen werden dekodiert, der Rest wartet auf das nächste
-/// Teil. Ein aufgefülltes Teil ("=") oder das letzte Teil wird ganz dekodiert.
+/// Decodes a chunk. Full groups of four are decoded, the rest waits for the next
+/// chunk. A padded chunk ("=") or the last chunk is decoded completely.
 fn decode_chunk(rest: &mut Vec<u8>, chunk: &[u8], last: bool) -> Option<Vec<u8>> {
     rest.extend(chunk.iter().filter(|b| !b.is_ascii_whitespace()));
     let take = if last || rest.last() == Some(&b'=') { rest.len() } else { rest.len() - rest.len() % 4 };
@@ -401,7 +401,7 @@ enum Kind {
 }
 
 impl Kind {
-    /// OSC endet auch mit BEL, APC/DCS nur mit ESC \
+    /// OSC also ends with BEL, APC/DCS only with ESC \
     fn ends_with_bel(&self) -> bool {
         !matches!(self, Kind::Kitty | Kind::Sixel(_))
     }
@@ -417,18 +417,18 @@ impl Kind {
 struct Collect {
     kind: Kind,
     body: Vec<u8>,
-    /// Zu groß: wird verworfen, aber bis zum Ende überlesen
+    /// Too large: discarded, but skipped until its end
     overflow: bool,
 }
 
 const OSC_133: &[u8] = b"\x1b]133;";
 const OSC_DAMAST: &[u8] = b"\x1b]6973;";
-/// Meldungen von Programmen: OSC 9 (iTerm2/ConEmu) und OSC 777;notify (urxvt/VTE)
+/// Notifications from programs: OSC 9 (iTerm2/ConEmu) and OSC 777;notify (urxvt/VTE)
 const OSC_9: &[u8] = b"\x1b]9;";
 const OSC_777: &[u8] = b"\x1b]777;";
-/// iTerm2-Bilder
+/// iTerm2 images
 const OSC_1337: &[u8] = b"\x1b]1337;";
-/// Kitty-Grafikprotokoll (APC G)
+/// Kitty graphics protocol (APC G)
 const APC_KITTY: &[u8] = b"\x1b_G";
 const PATTERNS: [(&[u8], Kind); 6] = [
     (OSC_133, Kind::Osc133),
@@ -438,7 +438,7 @@ const PATTERNS: [(&[u8], Kind); 6] = [
     (OSC_1337, Kind::Osc1337),
     (APC_KITTY, Kind::Kitty),
 ];
-/// Primary Device Attributes: Damast antwortet selbst und meldet dabei Sixel (4)
+/// Primary device attributes: Damast answers itself and reports sixel (4)
 const DA1: [&[u8]; 2] = [b"\x1b[c", b"\x1b[0c"];
 const DA1_REPLY: &[u8] = b"\x1b[?62;4;22c";
 const MAX_SEQUENCE: usize = 256 * 1024;
@@ -446,7 +446,7 @@ const MAX_SEQUENCE: usize = 256 * 1024;
 enum Found {
     Sequence(Kind, usize),
     DeviceAttributes(usize),
-    /// Könnte eine Sequenz werden, es fehlen noch Daten
+    /// Could become a sequence, data is still missing
     Partial,
     Nothing,
 }
@@ -462,7 +462,7 @@ fn classify(rest: &[u8]) -> Found {
             return Found::DeviceAttributes(da.len());
         }
     }
-    // Sixel: ESC P <Zahlen und ;> q
+    // Sixel: ESC P <digits and ;> q
     if rest.starts_with(b"\x1bP") {
         let params_end = rest[2..].iter().position(|b| !(b.is_ascii_digit() || *b == b';')).map(|p| p + 2);
         match params_end {
@@ -507,14 +507,14 @@ impl Read for MarkReader {
                 }
             }
             if input.is_empty() {
-                // Ende der Ausgabe (Shell beendet)
+                // End of the output (shell exited)
                 return Ok(0);
             }
             let produced = self.translate(&input);
             if !produced.is_empty() {
                 self.pending_out = produced;
             }
-            // Nichts Sichtbares (z. B. mitten in einem Bild): gleich weiterlesen
+            // Nothing visible (e.g. in the middle of an image): keep reading
         }
     }
 }
@@ -528,13 +528,13 @@ impl MarkReader {
         self.notify(Notice::Reply(bytes));
     }
 
-    /// Gibt `input` weiter und ersetzt dabei Markierungen und Bilder.
+    /// Passes `input` on, replacing marks and images.
     fn translate(&mut self, input: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(input.len() + 64);
         let mut i = 0;
         while i < input.len() {
             if let Some(collect) = &mut self.collecting {
-                // ESC am Ende des letzten Stücks, "\\" am Anfang dieses: Sequenz endet
+                // ESC at the end of the last chunk, "\\" at the start of this one: sequence ends
                 if collect.body.last() == Some(&0x1b) && input[i] == b'\\' {
                     collect.body.pop();
                     i += 1;
@@ -601,7 +601,7 @@ impl MarkReader {
         out
     }
 
-    /// Ausgabe-Hooks: sichtbaren Text Zeile für Zeile prüfen.
+    /// Output hooks: check the visible text line by line.
     fn scan_output(&mut self, bytes: &[u8]) {
         if bytes.is_empty() || !crate::hooks::watching_output() {
             return;
@@ -617,7 +617,7 @@ impl MarkReader {
         }
     }
 
-    /// Eine Sequenz ist vollständig: auswerten und Ersatz ausgeben.
+    /// A sequence is complete: evaluate it and output the replacement.
     fn finish(&mut self, out: &mut Vec<u8>) {
         let Some(collect) = self.collecting.take() else { return };
         if collect.overflow {
@@ -638,7 +638,7 @@ impl MarkReader {
         out.extend_from_slice(replacement.as_bytes());
     }
 
-    /// Ausgabe-Markierung, die nach einem Bild wieder geöffnet werden muss.
+    /// Output mark that has to be opened again after an image.
     fn output_link(&self) -> Option<String> {
         let state = self.state.lock().unwrap();
         state.output_open.then(|| format!("\x1b]8;id={OUTPUT_LINK}{};damast:o\x1b\\", state.current))
@@ -660,7 +660,7 @@ impl MarkReader {
         let command = graphics::KittyCommand::parse(&control);
 
         let last = !command.more_chunks();
-        // Weitere Teile eines Bildes: nur m=… und Daten
+        // More chunks of an image: only m=… and data
         let mut chunks = match self.kitty_chunks.take() {
             Some(chunks) => chunks,
             None => KittyChunks { command, data: Vec::new(), rest: Vec::new() },
@@ -710,7 +710,7 @@ impl MarkReader {
                         self.show(p, Self::kitty_cursor(command))
                     }
                     None => {
-                        answer(self, Err("ENOENT:Bild unbekannt".into()));
+                        answer(self, Err("ENOENT:unknown image".into()));
                         String::new()
                     }
                 }
@@ -722,7 +722,7 @@ impl MarkReader {
                         answer(self, Err(err));
                         String::new()
                     }
-                    // Nur Abfrage, ob das Bild ginge
+                    // Only a query whether the image would work
                     Ok(_) if action == 'q' => {
                         answer(self, Ok(()));
                         String::new()
@@ -735,9 +735,9 @@ impl MarkReader {
                     }
                 }
             }
-            // Animationen und Komposition des Kitty-Protokolls: nicht unterstützt
+            // Animations and composition of the Kitty protocol: not supported
             _ => {
-                answer(self, Err("EINVAL:Aktion nicht unterstützt".into()));
+                answer(self, Err("EINVAL:action not supported".into()));
                 String::new()
             }
         }
@@ -773,7 +773,7 @@ impl MarkReader {
     fn iterm_image(&mut self, header: &str, data_b64: &[u8]) -> String {
         let header = graphics::parse_iterm_header(header);
         if !header.inline {
-            // Ohne inline=1 wäre es ein Download: nicht unterstützt
+            // Without inline=1 it would be a download: not supported
             return String::new();
         }
         let Some(data) = decode_base64_bytes(data_b64) else { return String::new() };
@@ -782,7 +782,7 @@ impl MarkReader {
                 let placement = self.images.lock().unwrap().store(decoded, header.sizing, None);
                 self.show(placement, graphics::CursorAfter::Right)
             }
-            Err(err) => format!("[Bild: {err}]\r\n"),
+            Err(err) => trf!("[image: {err}]\r\n", "[Bild: {err}]\r\n"),
         }
     }
 
@@ -796,8 +796,8 @@ impl MarkReader {
         }
     }
 
-    /// OSC 9;<text> oder OSC 777;notify;<titel>;<text>. OSC 9;4;… ist eine Fortschrittsanzeige
-    /// (z. B. von systemd), keine Meldung.
+    /// OSC 9;<text> or OSC 777;notify;<title>;<text>. OSC 9;4;… is a progress indicator
+    /// (e.g. from systemd), not a notification.
     fn handle_notification(&self, is_777: bool, body: &str) {
         let (title, text) = if is_777 {
             let mut parts = body.splitn(3, ';');
@@ -826,7 +826,7 @@ impl MarkReader {
             }
         };
         match body.chars().next() {
-            // Prompt beginnt
+            // Prompt starts
             Some('A') => {
                 self.line.in_prompt = true;
                 close_output(&mut state, &mut replacement);
@@ -834,21 +834,21 @@ impl MarkReader {
                 state.prompt_active = false;
                 replacement.push_str(&format!("\x1b]8;id={PROMPT_LINK}{id};damast:p\x1b\\"));
             }
-            // Letzte Zeile eines mehrzeiligen Prompts (wird beim Tippen neu gezeichnet,
-            // ohne den Anfang des Prompts): wieder als Prompt markieren
+            // Last line of a multi-line prompt (redrawn while typing,
+            // without the start of the prompt): mark it as prompt again
             Some('P') => {
                 close_output(&mut state, &mut replacement);
                 let id = state.current;
                 replacement.push_str(&format!("\x1b]8;id={PROMPT_LINK}{id};damast:p\x1b\\"));
             }
-            // Prompt endet, Eingabe beginnt
+            // Prompt ends, input starts
             Some('B') => {
                 replacement.push_str("\x1b]8;;\x1b\\");
                 state.prompt_active = true;
             }
-            // Befehl startet, Ausgabe beginnt
+            // Command starts, output starts
             Some('C') => {
-                // Die Zeile mit dem getippten Befehl ist schon durch, was jetzt kommt, ist Ausgabe
+                // The line with the typed command is done, what comes now is output
                 self.line.text.clear();
                 self.line.pending.clear();
                 self.line.in_prompt = false;
@@ -858,7 +858,7 @@ impl MarkReader {
                 state.output_open = true;
                 replacement.push_str(&format!("\x1b]8;id={OUTPUT_LINK}{id};damast:o\x1b\\"));
             }
-            // Befehl fertig mit Exit-Code
+            // Command finished with exit code
             Some('D') => {
                 close_output(&mut state, &mut replacement);
                 let id = state.current;
@@ -907,7 +907,7 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     decode_base64_bytes(input.as_bytes())
 }
 
-/// Base64 (auch URL-Variante), Zeilenumbrüche und Auffüllzeichen werden übersprungen.
+/// Base64 (also the URL variant), line breaks and padding characters are skipped.
 pub fn decode_base64_bytes(input: &[u8]) -> Option<Vec<u8>> {
     let value = |c: u8| -> Option<u32> {
         Some(match c {
@@ -933,7 +933,7 @@ pub fn decode_base64_bytes(input: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-// --- Integrationsskripte ------------------------------------------------------
+// --- Integration scripts -------------------------------------------------------
 
 const BASH_SCRIPT: &str = include_str!("../assets/shell/damast.bash");
 const ZSH_ENV: &str = include_str!("../assets/shell/zshenv");
@@ -973,7 +973,7 @@ mod tests {
     #[test]
     fn kitty_from_chafa_in_pieces() {
         let Ok(data) = std::fs::read("/tmp/t/chafa_kitty.out") else { return };
-        // Zum Vergleich: alle Nutzdaten zusammen
+        // For comparison: all payload together
         let text = String::from_utf8_lossy(&data);
         let mut expected = Vec::new();
         for part in text.split("\x1b_G").skip(1) {
@@ -995,7 +995,7 @@ mod tests {
             let text = String::from_utf8_lossy(&out);
             assert!(text.contains("dmst-i-1-0"), "Platzhalter fehlt");
             drop(store);
-            // Gleiche Bytes wie im Original
+            // Same bytes as in the original
             let (cmd, payload) = {
                 let all = String::from_utf8_lossy(&data);
                 let first = all.split("\x1b_G").nth(1).unwrap().split("\x1b\\").next().unwrap().to_string();
@@ -1004,7 +1004,7 @@ mod tests {
             let decoded = cmd.decode(&payload).unwrap();
             assert_eq!(decoded.frames[0].0.dimensions(), (240, 40));
             assert_eq!(payload.len(), 240 * 40 * 4, "Bytes pro Teil dekodiert");
-            // Das gespeicherte Bild entspricht den Originaldaten
+            // The stored image matches the original data
             let store = images.lock().unwrap();
             let stored = store.images.values().next().unwrap();
             assert_eq!(stored.display, (240.0, 80.0));
@@ -1013,7 +1013,7 @@ mod tests {
 
     #[test]
     fn kitty_chunks_split_anywhere() {
-        // Durchgehender Base64-Strom, an ungerader Stelle geteilt (z. B. 5 Zeichen + Rest)
+        // Continuous base64 stream, split at an odd position (e.g. 5 characters + rest)
         let raw: Vec<u8> = (0..2 * 2 * 3).map(|i| i as u8 * 20).collect();
         let b64 = crate::show::tests_encode(&raw);
         let (first, second) = b64.split_at(5);

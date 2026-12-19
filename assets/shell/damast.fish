@@ -1,6 +1,6 @@
-# Damast Shell-Integration für fish (wird automatisch geladen, nichts anpassen).
-# fish hat eigene Vorschläge und eigenes Highlighting, Damast nutzt hier nur
-# die Befehlsblöcke. Den Prompt gestaltet fish selbst.
+# Damast shell integration for fish (loaded automatically, nothing to adjust).
+# fish has its own suggestions and highlighting, Damast only uses
+# the command blocks here. fish draws the prompt itself.
 
 status is-interactive; or exit
 set -q _damast_loaded; and exit
@@ -8,7 +8,7 @@ set -g _damast_loaded 1
 
 printf '\e]6973;shell;fish\a'
 
-# "damast show bild.png" usw., auch wenn Damast nicht im PATH liegt
+# "damast show picture.png" etc., even if Damast is not in PATH
 if set -q DAMAST_BIN; and not command -q damast
     function damast
         $DAMAST_BIN $argv
@@ -27,7 +27,7 @@ function _damast_postexec --on-event fish_postexec
     printf '\e]133;D;%s\a' $status
 end
 
-# Prompt beim ersten Mal mit Markierungen umschließen (nach config.fish)
+# Wrap the prompt with marks the first time (after config.fish)
 function _damast_wrap_prompt --on-event fish_prompt
     functions -e _damast_wrap_prompt
     if functions -q fish_prompt; and not functions -q _damast_orig_prompt

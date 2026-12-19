@@ -1,4 +1,4 @@
-//! KI-Leiste unten im Fenster: Vorschau, Warten, Antwort, Befehlsvorschlag, Schlüsseleingabe.
+//! AI bar at the bottom of the window: preview, waiting, answer, suggested command, key entry.
 
 use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
@@ -12,24 +12,24 @@ pub const KEY_INPUT: &str = "ai-key-input";
 
 #[derive(Debug, Clone)]
 pub enum State {
-    /// Vor dem ersten Senden: zeigen, was rausgeht
+    /// Before the first send: show what goes out
     Preview,
     Waiting,
     Answer(String),
-    /// Vorgeschlagener Befehl (noch nicht in der Eingabezeile)
+    /// Suggested command (not yet in the input line)
     Command(String),
     Error(String),
-    /// Schlüssel fehlt oder wurde abgelehnt
+    /// Key missing or rejected
     NeedKey { reason: Option<String>, input: String, saving: bool },
-    /// Kurze Bestätigung (z. B. Schlüssel gespeichert)
+    /// Short confirmation (e.g. key saved)
     Info(String),
 }
 
 #[derive(Debug, Clone)]
 pub struct Bar {
-    /// Sitzung, aus der die Anfrage kommt (dort landet ein Befehl)
+    /// Session the request comes from (a command lands there)
     pub terminal: u64,
-    /// Laufende Nummer, damit verspätete Antworten ignoriert werden
+    /// Running number, so that late answers are ignored
     pub request: u64,
     pub title: String,
     pub settings: Settings,
@@ -38,7 +38,7 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// Tastatur gehört der Leiste (nicht dem Terminal)
+    /// The keyboard belongs to the bar (not the terminal)
     pub fn is_modal(&self) -> bool {
         matches!(self.state, State::Preview | State::Command(_) | State::NeedKey { .. })
     }
@@ -60,7 +60,7 @@ fn action<'a>(label: &'a str, message: Message, color: Color, fg: Color) -> Elem
     button(text(label).font(FONT).size(12)).padding(Padding::from([3, 10])).on_press(message).style(button_style(color, fg)).into()
 }
 
-/// Modelle antworten gern mit Markdown, das hier keiner rendert.
+/// Models like to answer with Markdown, which nobody renders here.
 fn plain(answer: &str) -> String {
     answer
         .lines()
@@ -114,9 +114,14 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
             let prompt = bar.prompt.as_ref();
             let masked = prompt.map_or(0, |p| p.masked);
             let info = if masked > 0 {
-                format!("Das wird an {} gesendet ({masked} Geheimnis(se) als [GEHEIM] ausgeblendet):", provider.label())
+                trf!(
+                    "This is sent to {} ({masked} secret(s) hidden as {}):",
+                    "Das wird an {} gesendet ({masked} Geheimnis(se) als {} ausgeblendet):",
+                    provider.label(),
+                    crate::ai::mask()
+                )
             } else {
-                format!("Das wird an {} gesendet:", provider.label())
+                trf!("This is sent to {}:", "Das wird an {} gesendet:", provider.label())
             };
             column![
                 text(info).font(FONT).size(12).color(muted),
@@ -128,13 +133,16 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
                         ..Default::default()
                     }),
                 row![
-                    text("Diese Vorschau kommt pro Anbieter nur beim ersten Mal (ai_preview in der config.toml).")
+                    text(tr!(
+                        "This preview is shown only the first time per provider (ai_preview in config.toml).",
+                        "Diese Vorschau kommt pro Anbieter nur beim ersten Mal (ai_preview in der config.toml)."
+                    ))
                         .font(FONT)
                         .size(11)
                         .color(muted),
                     Space::new().width(Length::Fill),
-                    action("Abbrechen (Esc)", Message::AiClose, muted, fg),
-                    action("Senden (Enter)", Message::AiSend, accent, fg),
+                    action(tr!("Cancel (Esc)", "Abbrechen (Esc)"), Message::AiClose, muted, fg),
+                    action(tr!("Send (Enter)", "Senden (Enter)"), Message::AiSend, accent, fg),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -142,13 +150,13 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
             .spacing(8)
             .into()
         }
-        State::Waiting => text("Warte auf Antwort …").font(FONT).size(13).color(muted).into(),
+        State::Waiting => text(tr!("Waiting for the answer …", "Warte auf Antwort …")).font(FONT).size(13).color(muted).into(),
         State::Answer(answer) => column![
             scroll_text(plain(answer), fg),
             row![
-                text("Esc = schließen").font(FONT).size(11).color(muted),
+                text(tr!("Esc = close", "Esc = schließen")).font(FONT).size(11).color(muted),
                 Space::new().width(Length::Fill),
-                action("Kopieren", Message::AiCopy, muted, fg),
+                action(tr!("Copy", "Kopieren"), Message::AiCopy, muted, fg),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -159,20 +167,23 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
             let not_possible = command.starts_with('#');
             let mut buttons = row![
                 text(if not_possible {
-                    "Kein passender Befehl · Esc = schließen"
+                    tr!("No suitable command · Esc = close", "Kein passender Befehl · Esc = schließen")
                 } else {
-                    "Enter = in die Eingabezeile übernehmen (wird nicht ausgeführt) · Esc = verwerfen"
+                    tr!(
+                        "Enter = put it into the prompt (it is not run) · Esc = discard",
+                        "Enter = in die Eingabezeile übernehmen (wird nicht ausgeführt) · Esc = verwerfen"
+                    )
                 })
                 .font(FONT)
                 .size(11)
                 .color(muted),
                 Space::new().width(Length::Fill),
-                action("Verwerfen", Message::AiClose, muted, fg),
+                action(tr!("Discard", "Verwerfen"), Message::AiClose, muted, fg),
             ]
             .spacing(10)
             .align_y(Alignment::Center);
             if !not_possible {
-                buttons = buttons.push(action("Übernehmen (Enter)", Message::AiAccept, green, fg));
+                buttons = buttons.push(action(tr!("Use (Enter)", "Übernehmen (Enter)"), Message::AiAccept, green, fg));
             }
             column![
                 container(text(command.clone()).font(FONT).size(14).color(if not_possible { muted } else { fg }))
@@ -191,9 +202,9 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
         State::Error(error) => column![
             scroll_text(error.clone(), red),
             row![
-                text("Esc = schließen").font(FONT).size(11).color(muted),
+                text(tr!("Esc = close", "Esc = schließen")).font(FONT).size(11).color(muted),
                 Space::new().width(Length::Fill),
-                action("Schlüssel ändern", Message::AiSetKey, muted, fg),
+                action(tr!("Change key", "Schlüssel ändern"), Message::AiSetKey, muted, fg),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -207,12 +218,17 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
                 content = content.push(text(reason.clone()).font(FONT).size(12).color(red));
             }
             content = content.push(
-                text(format!("API-Schlüssel für {}. So bekommst du ihn: {}", provider.label(), provider.key_hint()))
+                text(trf!(
+                    "API key for {}. Where to get it: {}",
+                    "API-Schlüssel für {}. So bekommst du ihn: {}",
+                    provider.label(),
+                    provider.key_hint()
+                ))
                     .font(FONT)
                     .size(12)
                     .color(fg),
             );
-            let mut input = text_input("Schlüssel einfügen …", input)
+            let mut input = text_input(tr!("Paste the key …", "Schlüssel einfügen …"), input)
                 .id(KEY_INPUT)
                 .secure(true)
                 .font(FONT)
@@ -221,17 +237,26 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
             if !saving {
                 input = input.on_input(Message::AiKeyInput).on_submit(Message::AiKeySave);
             }
-            let env = provider.env_var().map(|v| format!(" Alternativ: Umgebungsvariable {v}.")).unwrap_or_default();
+            let env = provider
+                .env_var()
+                .map(|v| trf!(" Alternatively: environment variable {v}.", " Alternativ: Umgebungsvariable {v}."))
+                .unwrap_or_default();
             content = content.push(
                 row![
                     input,
-                    action(if *saving { "Speichere …" } else { "Speichern (Enter)" }, Message::AiKeySave, accent, fg)
+                    action(
+                        if *saving { tr!("Saving …", "Speichere …") } else { tr!("Save (Enter)", "Speichern (Enter)") },
+                        Message::AiKeySave,
+                        accent,
+                        fg
+                    )
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
             );
             content = content.push(
-                text(format!(
+                text(trf!(
+                    "Stored encrypted in KWallet (Secret Service), never in a file.{env} Esc = cancel",
                     "Wird verschlüsselt in KWallet (Secret Service) abgelegt, nie in einer Datei.{env} Esc = abbrechen"
                 ))
                 .font(FONT)
@@ -259,7 +284,7 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
     mouse_area(bar).interaction(mouse::Interaction::Idle).into()
 }
 
-/// Anbieter, für die schon einmal die Vorschau bestätigt wurde
+/// Providers whose preview was already confirmed once
 pub fn load_previewed(dir: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(dir.join("ai.json"))
         .ok()
@@ -274,12 +299,12 @@ pub fn save_previewed(dir: &std::path::Path, list: &[String]) {
     let _ = std::fs::write(dir.join("ai.json"), serde_json::json!({ "previewed": list }).to_string());
 }
 
-/// Titel der Leiste je nach Art der Anfrage
+/// Title of the bar depending on the kind of request
 pub fn title(kind: Kind, selection: bool) -> &'static str {
     match kind {
-        Kind::Explain => "Fehler erklären",
-        Kind::Summarize if selection => "Markierung erklären",
-        Kind::Summarize => "Ausgabe zusammenfassen",
-        Kind::Command => "Befehl aus Beschreibung",
+        Kind::Explain => tr!("Explain error", "Fehler erklären"),
+        Kind::Summarize if selection => tr!("Explain selection", "Markierung erklären"),
+        Kind::Summarize => tr!("Summarize output", "Ausgabe zusammenfassen"),
+        Kind::Command => tr!("Command from description", "Befehl aus Beschreibung"),
     }
 }

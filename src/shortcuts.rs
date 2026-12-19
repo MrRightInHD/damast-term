@@ -1,4 +1,4 @@
-//! Tastenkürzel von Damast. Werden geprüft, bevor eine Taste an die Shell geht.
+//! Damast's keyboard shortcuts. Checked before a key goes to the shell.
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
@@ -11,37 +11,37 @@ pub enum Action {
     NextTab,
     PrevTab,
     GotoTab(usize),
-    /// Teilen nebeneinander (senkrechte Trennlinie)
+    /// Split side by side (vertical divider)
     SplitSideBySide,
-    /// Teilen untereinander (waagrechte Trennlinie)
+    /// Split stacked (horizontal divider)
     SplitStacked,
     FocusPane(Direction),
     ToggleSync,
-    /// Befehlspalette
+    /// Command palette
     Palette,
-    /// Theme-Auswahl (über die Palette)
+    /// Theme picker (via the palette)
     ThemePicker,
-    /// Suche im aktiven Bereich
+    /// Search in the active pane
     Search,
-    /// SSH-Fenster öffnen
+    /// Open the SSH window
     SshManager,
     Copy,
-    /// Befehl des markierten Blocks kopieren
+    /// Copy the command of the selected block
     CopyCommand,
-    /// Zum vorherigen/nächsten Befehl springen
+    /// Jump to the previous/next command
     PrevBlock,
     NextBlock,
     Paste,
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    /// KI: Markierung, markierten oder letzten Befehl erklären
+    /// AI: explain the selection, the selected or the last command
     Ai,
-    /// KI: "# Beschreibung" in der Eingabezeile -> Befehl
+    /// AI: "# description" in the input line -> command
     AiCommand,
 }
 
-/// `key` ist die Taste ohne Modifikatoren (z. B. "t", nicht "T").
+/// `key` is the key without modifiers (e.g. "t", not "T").
 pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
     let ctrl = mods.control();
     let shift = mods.shift();
@@ -115,31 +115,36 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
     }
 }
 
-/// Kürzel zum Anzeigen (Palette, Hilfe). Leer, wenn es keins gibt.
-pub fn label(action: Action) -> &'static str {
-    match action {
-        Action::NewTab => "Strg+Shift+T",
-        Action::ClosePane => "Strg+Shift+W",
-        Action::NextTab => "Strg+Bild↓",
-        Action::PrevTab => "Strg+Bild↑",
+/// Shortcut for display (palette, help). Empty if there is none.
+pub fn label(action: Action) -> String {
+    let english = match action {
+        Action::NewTab => "Ctrl+Shift+T",
+        Action::ClosePane => "Ctrl+Shift+W",
+        Action::NextTab => "Ctrl+PgDn",
+        Action::PrevTab => "Ctrl+PgUp",
         Action::GotoTab(_) => "Alt+1…9",
-        Action::SplitSideBySide => "Strg+Shift+D",
-        Action::SplitStacked => "Strg+Shift+E",
-        Action::FocusPane(_) => "Alt+Pfeile",
-        Action::ToggleSync => "Strg+Shift+S",
-        Action::Palette => "Strg+Shift+P",
+        Action::SplitSideBySide => "Ctrl+Shift+D",
+        Action::SplitStacked => "Ctrl+Shift+E",
+        Action::FocusPane(_) => "Alt+Arrows",
+        Action::ToggleSync => "Ctrl+Shift+S",
+        Action::Palette => "Ctrl+Shift+P",
         Action::ThemePicker => "",
-        Action::Search => "Strg+Shift+F",
-        Action::SshManager => "Strg+Shift+H",
-        Action::Copy => "Strg+Shift+C",
-        Action::CopyCommand => "Strg+Shift+Alt+C",
-        Action::PrevBlock => "Strg+Shift+↑",
-        Action::NextBlock => "Strg+Shift+↓",
-        Action::Paste => "Strg+Shift+V",
-        Action::ZoomIn => "Strg+Shift+Plus",
-        Action::ZoomOut => "Strg+Shift+Minus",
-        Action::ZoomReset => "Strg+Shift+0",
-        Action::Ai => "Strg+Shift+A",
-        Action::AiCommand => "Strg+Enter",
+        Action::Search => "Ctrl+Shift+F",
+        Action::SshManager => "Ctrl+Shift+H",
+        Action::Copy => "Ctrl+Shift+C",
+        Action::CopyCommand => "Ctrl+Shift+Alt+C",
+        Action::PrevBlock => "Ctrl+Shift+↑",
+        Action::NextBlock => "Ctrl+Shift+↓",
+        Action::Paste => "Ctrl+Shift+V",
+        Action::ZoomIn => "Ctrl+Shift+Plus",
+        Action::ZoomOut => "Ctrl+Shift+Minus",
+        Action::ZoomReset => "Ctrl+Shift+0",
+        Action::Ai => "Ctrl+Shift+A",
+        Action::AiCommand => "Ctrl+Enter",
+    };
+    if crate::i18n::de() {
+        english.replace("Ctrl+", "Strg+").replace("PgDn", "Bild↓").replace("PgUp", "Bild↑").replace("Arrows", "Pfeile")
+    } else {
+        english.to_string()
     }
 }

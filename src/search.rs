@@ -1,4 +1,4 @@
-//! Suche im aktiven Bereich (Strg+Shift+F): Leiste unten, Treffer im ganzen Verlauf.
+//! Search in the active pane (Ctrl+Shift+F): bar at the bottom, matches in the whole scrollback.
 
 use alacritty_terminal::term::search::{Match, RegexSearch};
 use iced::widget::{Space, button, container, mouse_area, row, text, text_input};
@@ -10,7 +10,7 @@ use crate::theme::{Theme, to_iced};
 use crate::widget::FONT;
 
 pub const INPUT: &str = "search-input";
-/// Mehr Treffer zeigen wir nicht an (bei riesigem Verlauf bleibt es flüssig)
+/// We do not show more matches than this (stays fluent with a huge scrollback)
 const LIMIT: usize = 5000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,14 +22,14 @@ pub enum Toggle {
 
 #[derive(Debug, Default)]
 pub struct Search {
-    /// Sitzung, in der gesucht wird
+    /// Session being searched
     pub terminal: u64,
     pub query: String,
     pub case_sensitive: bool,
     pub regex: bool,
     pub only_block: bool,
     pub matches: Vec<Match>,
-    /// Aktueller Treffer (Index in `matches`)
+    /// Current match (index into `matches`)
     pub current: Option<usize>,
     pub error: Option<String>,
 }
@@ -47,8 +47,8 @@ impl Search {
         }
     }
 
-    /// Sucht neu. `keep`: aktuellen Treffer möglichst behalten (gezählt vom Ende,
-    /// weil neue Ausgabe unten dazukommt); sonst beim neuesten Treffer anfangen.
+    /// Searches again. `keep`: keep the current match if possible (counted from the end,
+    /// because new output arrives at the bottom); otherwise start at the newest match.
     pub fn refresh(&mut self, terminal: &Terminal, keep: bool) {
         let from_end = self.current.map(|c| self.matches.len().saturating_sub(c + 1));
         self.error = None;
@@ -61,7 +61,13 @@ impl Search {
             match terminal.selected_block() {
                 Some(block) => Some(block),
                 None => {
-                    self.error = Some("Kein Befehl markiert (Klick in den linken Rand oder Strg+Shift+↑)".into());
+                    self.error = Some(
+                        tr!(
+                            "No command selected (click the left margin or Ctrl+Shift+↑)",
+                            "Kein Befehl markiert (Klick in den linken Rand oder Strg+Shift+↑)"
+                        )
+                        .into(),
+                    );
                     self.current = None;
                     return;
                 }
@@ -73,7 +79,7 @@ impl Search {
         let mut regex = match RegexSearch::new(&pattern) {
             Ok(regex) => regex,
             Err(_) => {
-                self.error = Some("Ungültiger regulärer Ausdruck".into());
+                self.error = Some(tr!("Invalid regular expression", "Ungültiger regulärer Ausdruck").into());
                 self.current = None;
                 return;
             }
@@ -86,7 +92,7 @@ impl Search {
         };
     }
 
-    /// Nach oben (ältere Treffer) oder unten, am Ende wieder von vorn.
+    /// Up (older matches) or down, wrapping around at the end.
     pub fn step(&mut self, up: bool) {
         let n = self.matches.len();
         if n == 0 {
@@ -103,8 +109,8 @@ impl Search {
         self.matches.get(self.current?)
     }
 
-    /// Suchtext als Muster für alacritty: Groß-/Kleinschreibung immer ausdrücklich,
-    /// ohne Regex-Modus werden Sonderzeichen wörtlich genommen.
+    /// Search text as a pattern for alacritty: case sensitivity always explicit,
+    /// without regex mode special characters are taken literally.
     fn pattern(&self) -> String {
         let flag = if self.case_sensitive { "(?-i)" } else { "(?i)" };
         let body = if self.regex { self.query.clone() } else { escape(&self.query) };
@@ -169,7 +175,7 @@ fn icon_button<'a>(label: &'a str, message: Message, ui: &Theme) -> Element<'a, 
 
 pub fn view<'a>(search: &'a Search, ui: &'a Theme) -> Element<'a, Message> {
     let muted = to_iced(ui.muted);
-    let input = text_input("Suchen …", &search.query)
+    let input = text_input(tr!("Search …", "Suchen …"), &search.query)
         .id(INPUT)
         .on_input(Message::SearchInput)
         .font(FONT)
@@ -184,16 +190,16 @@ pub fn view<'a>(search: &'a Search, ui: &'a Theme) -> Element<'a, Message> {
             text(format!("{} / {}{more}", current + 1, search.matches.len())).font(FONT).size(12).color(muted).into()
         }
         (None, None) if !search.query.is_empty() => {
-            text("Keine Treffer").font(FONT).size(12).color(to_iced(ui.ansi[1])).into()
+            text(tr!("No matches", "Keine Treffer")).font(FONT).size(12).color(to_iced(ui.ansi[1])).into()
         }
-        _ => text("Enter: nach oben · Shift+Enter: nach unten").font(FONT).size(11).color(muted).into(),
+        _ => text(tr!("Enter: up · Shift+Enter: down", "Enter: nach oben · Shift+Enter: nach unten")).font(FONT).size(11).color(muted).into(),
     };
 
     let bar = row![
         input,
         toggle_button("Aa", search.case_sensitive, Toggle::CaseSensitive, ui),
         toggle_button(".*", search.regex, Toggle::Regex, ui),
-        toggle_button("Nur markierter Befehl", search.only_block, Toggle::OnlyBlock, ui),
+        toggle_button(tr!("Selected command only", "Nur markierter Befehl"), search.only_block, Toggle::OnlyBlock, ui),
         status,
         Space::new().width(Length::Fill),
         icon_button("↑", Message::SearchStep { up: true }, ui),
@@ -211,7 +217,7 @@ pub fn view<'a>(search: &'a Search, ui: &'a Theme) -> Element<'a, Message> {
         border: Border { color: line, width: 1.0, radius: 0.0.into() },
         ..Default::default()
     });
-    // Normaler Zeiger auf der Leiste (nicht der Text-Zeiger des Terminals)
+    // Normal pointer on the bar (not the terminal's text pointer)
     mouse_area(bar).interaction(mouse::Interaction::Idle).into()
 }
 

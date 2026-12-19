@@ -1,8 +1,8 @@
-//! Konfiguration: ~/.config/damast/config.toml
+//! Configuration: ~/.config/damast/config.toml
 //!
-//! Fehlt die Datei, wird sie mit kommentierten Standardwerten angelegt.
-//! Änderungen werden beim Speichern automatisch übernommen. Wenn Damast selbst
-//! etwas speichert (Theme, Favoriten), bleiben Kommentare und Reihenfolge erhalten.
+//! If the file is missing, it is created with commented default values.
+//! Changes are applied automatically when the file is saved. When Damast itself
+//! saves something (theme, favorites), comments and order are kept.
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -48,6 +48,7 @@ pub struct Config {
     pub ai_blocked_groups: Vec<String>,
     pub ai_preview: String,
     pub ai_max_lines: usize,
+    pub language: String,
 }
 
 impl Default for Config {
@@ -81,12 +82,13 @@ impl Default for Config {
             ai_blocked_groups: Vec::new(),
             ai_preview: "first".to_string(),
             ai_max_lines: 200,
+            language: "auto".to_string(),
         }
     }
 }
 
 impl Config {
-    /// Werte in sinnvolle Grenzen bringen.
+    /// Bring values into sensible limits.
     fn sanitize(mut self) -> Self {
         self.font_size = self.font_size.clamp(6.0, 48.0);
         self.line_height = self.line_height.clamp(1.0, 2.5);
@@ -99,6 +101,7 @@ impl Config {
         self.ai_max_lines = self.ai_max_lines.clamp(10, 5000);
         self.ai_provider = self.ai_provider.trim().to_lowercase();
         self.ai_preview = self.ai_preview.trim().to_lowercase();
+        self.language = self.language.trim().to_lowercase();
         if self.font_family.trim().is_empty() {
             self.font_family = Config::default().font_family;
         }
@@ -106,9 +109,118 @@ impl Config {
     }
 }
 
-const TEMPLATE: &str = r##"# Damast – Konfiguration
+const TEMPLATE_EN: &str = r##"# Damast – configuration
+# Changes take effect as soon as you save.
+
+# --- Language ---
+# "auto" (system language), "en" (English) or "de" (German)
+language = "auto"
+
+# --- Appearance ---
+# Color scheme. Pick one with preview: Ctrl+Shift+P
+# Your own themes: ~/.config/damast/themes/<name>.toml
+theme = "damast"
+
+# Font: any installed monospace font, e.g. "Fira Code", "Hack", "Noto Sans Mono"
+# "JetBrains Mono" is built in and always available.
+font_family = "JetBrains Mono"
+font_size = 14
+
+# Line height as a factor of the font size (1.0 = tight, 1.36 = default)
+line_height = 1.36
+
+# Space between the window edge and the text in pixels
+padding = 8
+
+# Number of lines kept in the scrollback
+scrollback = 10000
+
+# Cursor: "block", "beam" or "underline"
+cursor_style = "block"
+cursor_blink = false
+
+# Shell, empty = the user's login shell. Example: "/usr/bin/fish" or "bash -l"
+shell = ""
+
+# Background opacity: 1.0 = opaque, 0.0 = fully transparent (text stays opaque)
+opacity = 1.0
+
+# Blur behind the window. Takes effect after restarting Damast.
+# Note: currently has no effect on KDE Plasma (Wayland). KWin only offers the new
+# ext-background-effect-v1 protocol, which iced/winit do not support yet.
+# See README, "Known limitations".
+blur = false
+
+# Favorites in the theme picker (set with the star)
+favorites = ["damast"]
+
+# --- Shell integration (bash, zsh, fish) ---
+# Loads a small script when the shell starts. Your own .bashrc stays untouched.
+# Needed for command blocks, highlighting, suggestions and prompt styles.
+# Applies to new tabs and panes.
+shell_integration = true
+
+# Prompt style: "none" (keep your own prompt), "damast" (powerline), "minimal",
+# "arrow", "classic", "twoline". Applies from the next prompt. (bash and zsh)
+prompt = "none"
+
+# Color the input while typing (command green/red, options, strings, paths)
+highlight = true
+
+# Gray suggestion from history; Right arrow or End accepts it,
+# Alt+Right accepts only the next word
+autosuggest = true
+
+# Desktop notification when a command ran longer than this many seconds
+# and Damast is not in the foreground (0 = off)
+notify_after = 10
+
+# --- Session ---
+# Restore tabs, splits, folders, tab names and sync on start,
+# SSH connections are opened again. The screen content is not saved.
+restore_session = true
+
+# --- Drop-down ---
+# Drop-down terminal: "damast --toggle" shows and hides it (KDE assigns the key,
+# set it up from the command palette: "Set up drop-down in KDE").
+# Size as a share of the screen: 0.45 = 45 % of the height, 1.0 = full width
+dropdown_height = 0.45
+dropdown_width = 1.0
+# Hide as soon as another window is clicked
+dropdown_hide_on_blur = false
+
+# --- Images ---
+# Images in the terminal (Kitty protocol, Sixel, iTerm2; e.g. chafa, timg, yazi, "damast show").
+# At most this much memory in MB per pane, then the oldest images are dropped.
+image_memory_mb = 256
+
+# --- AI ---
+# Ctrl+Shift+A: explain or summarize the selected text or the last command.
+# Type "# description" and press Ctrl+Enter: turns it into a command (nothing is run).
+# Click "✗ … · explain" next to a failed command: explain the error.
+# Provider: "ollama" (local, free), "claude", "openai" or "off"
+# API keys (Claude, OpenAI) are not stored here but in KWallet (Damast asks for them).
+ai_provider = "ollama"
+# Model, empty = provider default
+ai_model = ""
+# Custom address, empty = default (e.g. "http://192.168.1.20:11434" for Ollama on your network)
+ai_url = ""
+# Never send anything to the AI from SSH sessions in these groups, e.g. ["Customers"]
+ai_blocked_groups = []
+# Preview of what is sent: "first" (once per provider), "always" or "never"
+ai_preview = "first"
+# Send at most this many lines of output
+ai_max_lines = 200
+"##;
+
+const TEMPLATE_DE: &str = r##"# Damast – Konfiguration
 # Änderungen werden beim Speichern sofort übernommen.
 
+# --- Sprache ---
+# "auto" (Systemsprache), "en" (Englisch) oder "de" (Deutsch)
+language = "auto"
+
+# --- Aussehen ---
 # Farbschema. Auswahl mit Vorschau: Strg+Shift+P
 # Eigene Themes: ~/.config/damast/themes/<name>.toml
 theme = "damast"
@@ -217,44 +329,77 @@ pub fn themes_dir() -> PathBuf {
     dir().join("themes")
 }
 
-/// Legt Config-Ordner, Beispiel-Theme und Config-Datei an, falls nötig.
+/// Template in the active language
+fn template() -> &'static str {
+    tr!(TEMPLATE_EN, TEMPLATE_DE)
+}
+
+/// Creates the config folder, example theme and config file if needed.
 pub fn ensure_exists() {
     let _ = std::fs::create_dir_all(themes_dir());
     let path = path();
+    let template = template();
     if !path.exists() {
-        let _ = std::fs::write(&path, TEMPLATE);
+        let _ = std::fs::write(&path, template);
     } else if let Ok(text) = std::fs::read_to_string(&path) {
-        // Config aus einer älteren Version: fehlende Abschnitte mit Kommentaren anhängen,
-        // die eigenen Einstellungen bleiben unverändert
+        // Config from an older version: append missing sections with their comments,
+        // the user's own settings stay unchanged.
+        // (key, section marker English, section marker German)
         let sections = [
-            ("shell_integration", "# --- Shell-Integration", "# --- Sitzung"),
-            ("restore_session", "# --- Sitzung", "# --- Drop-down"),
-            ("dropdown_height", "# --- Drop-down", "# --- Bilder"),
-            ("image_memory_mb", "# --- Bilder", "# --- KI"),
-            ("ai_provider", "# --- KI", ""),
+            ("language", "# --- Language", "# --- Sprache"),
+            ("shell_integration", "# --- Shell integration", "# --- Shell-Integration"),
+            ("restore_session", "# --- Session", "# --- Sitzung"),
+            ("dropdown_height", "# --- Drop-down", "# --- Drop-down"),
+            ("image_memory_mb", "# --- Images", "# --- Bilder"),
+            ("ai_provider", "# --- AI", "# --- KI"),
         ];
         let mut updated = text.trim_end().to_string();
-        for (key, start, end) in sections {
-            if text.contains(key) {
+        for (key, en, de) in sections.iter() {
+            if text.lines().any(|l| l.trim_start().starts_with(&format!("{key} ")) || l.trim_start().starts_with(&format!("{key}="))) {
                 continue;
             }
-            let Some(from) = TEMPLATE.find(start) else { continue };
-            let to = if end.is_empty() { TEMPLATE.len() } else { TEMPLATE.find(end).unwrap_or(TEMPLATE.len()) };
+            let start = tr!(*en, *de);
+            let Some(from) = template.find(start) else { continue };
+            // The section ends at the next section marker (or the next "# ---" line)
+            let rest = &template[from + start.len()..];
+            let to = rest
+                .find("\n# ---")
+                .map(|i| from + start.len() + i)
+                .unwrap_or(template.len());
             updated.push_str("\n\n");
-            updated.push_str(TEMPLATE[from..to].trim_end());
+            updated.push_str(template[from..to].trim_end());
         }
         updated.push('\n');
         if updated.trim_end() != text.trim_end() {
             let _ = std::fs::write(&path, updated);
         }
     }
-    let example = themes_dir().join("beispiel.toml.txt");
-    if !example.exists() {
-        let _ = std::fs::write(example, THEME_EXAMPLE);
+    let example = themes_dir().join(tr!("example.toml.txt", "beispiel.toml.txt"));
+    let other = themes_dir().join(tr!("beispiel.toml.txt", "example.toml.txt"));
+    if !example.exists() && !other.exists() {
+        let _ = std::fs::write(example, tr!(THEME_EXAMPLE_EN, THEME_EXAMPLE_DE));
     }
 }
 
-const THEME_EXAMPLE: &str = r##"# Beispiel für ein eigenes Theme.
+const THEME_EXAMPLE_EN: &str = r##"# Example of your own theme.
+# Copy it to e.g. my-theme.toml (extension .toml), then it shows up in the theme picker.
+
+name = "My Theme"
+background = "#1e1e2e"
+foreground = "#cdd6f4"
+# optional:
+cursor = "#f5e0dc"
+selection = "#45475a"
+accent = "#89b4fa"
+sync = "#fab387"
+# 16 colors: black, red, green, yellow, blue, magenta, cyan, white, then the bright variants
+colors = [
+  "#45475a", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#bac2de",
+  "#585b70", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5", "#a6adc8",
+]
+"##;
+
+const THEME_EXAMPLE_DE: &str = r##"# Beispiel für ein eigenes Theme.
 # Kopieren nach z. B. mein-theme.toml (Endung .toml), dann erscheint es im Theme-Wähler.
 
 name = "Mein Theme"
@@ -272,29 +417,39 @@ colors = [
 ]
 "##;
 
-/// Lädt die Config. Bei einem Fehler kommt eine verständliche Meldung zurück.
+/// Loads the config. On an error an understandable message is returned.
 pub fn load() -> Result<Config, String> {
-    let text = std::fs::read_to_string(path()).map_err(|e| format!("Config nicht lesbar: {e}"))?;
+    let text = std::fs::read_to_string(path()).map_err(|e| trf!("Cannot read config: {e}", "Config nicht lesbar: {e}"))?;
     toml::from_str::<Config>(&text).map(Config::sanitize).map_err(|e| describe_error(&text, &e))
 }
 
-/// Kurze, verständliche Fehlermeldung mit Zeilennummer.
+/// Short, understandable error message with line number.
 fn describe_error(text: &str, error: &toml::de::Error) -> String {
     let line = error.span().map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1);
     let message = error.message();
-    // "unknown field `x`, expected one of ..." -> nur der erste Teil
+    // "unknown field `x`, expected one of ..." -> only the first part
     let message = message.split(", expected").next().unwrap_or(message).trim();
-    let message = message
-        .replace("unknown field", "unbekannte Einstellung")
-        .replace("invalid type", "falscher Typ")
-        .replace("unknown variant", "unbekannter Wert");
+    let message = if crate::i18n::de() {
+        message
+            .replace("unknown field", "unbekannte Einstellung")
+            .replace("invalid type", "falscher Typ")
+            .replace("unknown variant", "unbekannter Wert")
+    } else {
+        message.replace("unknown field", "unknown setting")
+    };
     match line {
-        Some(line) => format!("config.toml Zeile {line}: {message} – bisherige Einstellungen bleiben aktiv"),
-        None => format!("config.toml: {message} – bisherige Einstellungen bleiben aktiv"),
+        Some(line) => trf!(
+            "config.toml line {line}: {message} – previous settings stay active",
+            "config.toml Zeile {line}: {message} – bisherige Einstellungen bleiben aktiv"
+        ),
+        None => trf!(
+            "config.toml: {message} – previous settings stay active",
+            "config.toml: {message} – bisherige Einstellungen bleiben aktiv"
+        ),
     }
 }
 
-/// Zeitpunkt der letzten Änderung an Config oder Theme-Dateien.
+/// Time of the last change to the config or theme files.
 pub fn last_modified() -> Option<SystemTime> {
     let mut latest = std::fs::metadata(path()).and_then(|m| m.modified()).ok();
     if let Ok(entries) = std::fs::read_dir(themes_dir()) {
@@ -307,17 +462,23 @@ pub fn last_modified() -> Option<SystemTime> {
     latest
 }
 
-/// Speichert einzelne Werte, ohne Kommentare der Datei zu verlieren.
+/// Saves single values without losing the file's comments.
 fn edit(change: impl FnOnce(&mut toml_edit::DocumentMut)) -> Result<(), String> {
     let path = path();
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| TEMPLATE.to_string());
-    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| format!("Fehler in config.toml: {e}"))?;
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| template().to_string());
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| trf!("Error in config.toml: {e}", "Fehler in config.toml: {e}"))?;
     change(&mut doc);
-    std::fs::write(&path, doc.to_string()).map_err(|e| format!("Config nicht speicherbar: {e}"))
+    std::fs::write(&path, doc.to_string()).map_err(|e| trf!("Cannot save config: {e}", "Config nicht speicherbar: {e}"))
 }
 
 pub fn save_theme(theme: &str) -> Result<(), String> {
     edit(|doc| doc["theme"] = toml_edit::value(theme))
+}
+
+pub fn save_language(language: &str) -> Result<(), String> {
+    edit(|doc| doc["language"] = toml_edit::value(language))
 }
 
 pub fn save_prompt(style: &str) -> Result<(), String> {

@@ -1,8 +1,8 @@
-//! Befehlsblöcke im Zeichenraster finden.
+//! Find command blocks in the cell grid.
 //!
-//! Die Shell-Integration markiert die Zeichen jedes Prompts und jeder Ausgabe
-//! mit einem unsichtbaren Link ("dmst-p-<n>" bzw. "dmst-o-<n>"). Hier wird im
-//! Raster nach diesen Markierungen gesucht.
+//! The shell integration marks the cells of every prompt and every output
+//! with an invisible link ("dmst-p-<n>" or "dmst-o-<n>"). This module searches
+//! the grid for these marks.
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
@@ -18,9 +18,9 @@ pub enum Mark {
     Output(u64),
 }
 
-/// Markierung einer Zelle, falls vorhanden.
+/// Mark of a cell, if any.
 pub fn mark_of(cell: &Cell) -> Option<Mark> {
-    // Schneller Ausstieg: Zellen ohne Zusatzdaten haben keinen Link
+    // Fast exit: cells without extra data have no link
     cell.extra.as_ref()?;
     let link = cell.hyperlink()?;
     let id = link.id();
@@ -41,7 +41,7 @@ pub fn bottommost_line<T>(term: &Term<T>) -> i32 {
     term.screen_lines() as i32 - 1
 }
 
-/// Prompt-Nummer, falls die Zeile einen Prompt enthält.
+/// Prompt number, if the line contains a prompt.
 pub fn line_prompt<T>(term: &Term<T>, line: i32) -> Option<u64> {
     let row = &term.grid()[Line(line)];
     (0..term.columns()).find_map(|c| match mark_of(&row[Column(c)]) {
@@ -50,12 +50,12 @@ pub fn line_prompt<T>(term: &Term<T>, line: i32) -> Option<u64> {
     })
 }
 
-/// Alle Zeilen mit einem Prompt im gesamten Verlauf: (Zeile, Prompt-Nummer).
+/// All lines with a prompt in the whole scrollback: (line, prompt number).
 pub fn all_prompts<T>(term: &Term<T>) -> Vec<(i32, u64)> {
     let mut result: Vec<(i32, u64)> = Vec::new();
     for line in topmost_line(term)..=bottommost_line(term) {
         if let Some(id) = line_prompt(term, line) {
-            // Mehrzeilige Prompts nur einmal zählen
+            // Count multi-line prompts only once
             if result.last().map(|(_, last)| *last) != Some(id) {
                 result.push((line, id));
             }
@@ -64,14 +64,14 @@ pub fn all_prompts<T>(term: &Term<T>) -> Vec<(i32, u64)> {
     result
 }
 
-/// Sucht den Prompt, zu dem eine Zeile gehört (nach oben, begrenzt).
+/// Finds the prompt a line belongs to (searching upwards, limited).
 pub fn prompt_above<T>(term: &Term<T>, line: i32, limit: usize) -> Option<(i32, u64)> {
     let top = topmost_line(term);
     let mut current = line;
     let mut steps = 0;
     while current >= top && steps <= limit {
         if let Some(id) = line_prompt(term, current) {
-            // Bei mehrzeiligen Prompts die erste Zeile liefern
+            // For multi-line prompts return the first line
             let mut first = current;
             while first > top && line_prompt(term, first - 1) == Some(id) {
                 first -= 1;
@@ -84,7 +84,7 @@ pub fn prompt_above<T>(term: &Term<T>, line: i32, limit: usize) -> Option<(i32, 
     None
 }
 
-/// Text einer Zeile ohne Leerzeichen am Ende.
+/// Text of a line without trailing spaces.
 fn line_text<T>(term: &Term<T>, line: i32) -> String {
     let row = &term.grid()[Line(line)];
     let mut text = String::new();
@@ -107,7 +107,7 @@ fn line_wraps<T>(term: &Term<T>, line: i32) -> bool {
     row[Column(last)].flags.contains(Flags::WRAPLINE)
 }
 
-/// Ausgabe eines Befehls als Text (ohne Prompt und Eingabe).
+/// Output of a command as text (without prompt and input).
 pub fn output_text<T>(term: &Term<T>, prompt: u64) -> Option<String> {
     let (output_start, end) = output_range(term, prompt)?;
     let mut text = String::new();
@@ -120,17 +120,17 @@ pub fn output_text<T>(term: &Term<T>, prompt: u64) -> Option<String> {
     Some(text.trim_end_matches('\n').to_string())
 }
 
-/// Erste und letzte Zeile der Ausgabe eines Befehls.
+/// First and last line of a command's output.
 pub fn output_range<T>(term: &Term<T>, prompt: u64) -> Option<(i32, i32)> {
     let top = topmost_line(term);
     let bottom = bottommost_line(term);
     let start = (top..=bottom).find(|&l| line_prompt(term, l) == Some(prompt))?;
-    // Ende: nächster anderer Prompt
+    // End: the next different prompt
     let end = (start + 1..=bottom)
         .find(|&l| line_prompt(term, l).is_some_and(|id| id != prompt))
         .map(|l| l - 1)
         .unwrap_or(bottom);
-    // Beginn der Ausgabe: erste Zeile mit Ausgabe-Markierung dieses Befehls
+    // Start of the output: first line with this command's output mark
     let output_start = (start..=end).find(|&l| {
         let row = &term.grid()[Line(l)];
         (0..term.columns()).any(|c| mark_of(&row[Column(c)]) == Some(Mark::Output(prompt)))
@@ -138,7 +138,7 @@ pub fn output_range<T>(term: &Term<T>, prompt: u64) -> Option<(i32, i32)> {
     Some((output_start, end))
 }
 
-/// Wo die Eingabe des aktuellen Prompts beginnt (Zelle nach dem Prompt).
+/// Where the input of the current prompt starts (cell after the prompt).
 pub fn input_start<T: EventListener>(term: &Term<T>, prompt: u64) -> Option<Point> {
     let cursor = term.grid().cursor.point;
     let top = topmost_line(term).max(cursor.line.0 - 30);
@@ -156,8 +156,8 @@ pub fn input_start<T: EventListener>(term: &Term<T>, prompt: u64) -> Option<Poin
     None
 }
 
-/// Zellen der aktuellen Eingabe: vom Eingabebeginn bis zum Ende der
-/// (eventuell umbrochenen) Zeile, in der der Cursor steht.
+/// Cells of the current input: from the start of the input to the end of the
+/// (possibly wrapped) line the cursor is in.
 pub fn input_cells<T>(term: &Term<T>, start: Point) -> Vec<(Point, char)> {
     let cursor = term.grid().cursor.point;
     let columns = term.columns();
@@ -181,7 +181,7 @@ pub fn input_cells<T>(term: &Term<T>, start: Point) -> Vec<(Point, char)> {
             cells.push((Point::new(Line(line), Column(c)), cell.c));
         }
     }
-    // Leerzeichen am Ende entfernen, aber nie vor dem Cursor abschneiden
+    // Remove trailing spaces, but never cut before the cursor
     while let Some((point, c)) = cells.last() {
         if (*c == ' ' || *c == '\0') && *point >= cursor {
             cells.pop();

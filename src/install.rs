@@ -1,5 +1,5 @@
-//! `damast install` / `damast uninstall`: Programm, Icon und Startmenü-Eintrag für den
-//! aktuellen Benutzer einrichten (nach ~/.local, ohne root).
+//! `damast install` / `damast uninstall`: set up program, icon and menu entry for the
+//! current user (into ~/.local, without root).
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ const ICONS: [(u32, &[u8]); 8] = [
     (256, include_bytes!("../assets/icon/damast-256.png")),
     (512, include_bytes!("../assets/icon/damast-512.png")),
 ];
-/// Für das Fenster (X11) und die Taskleiste
+/// For the window (X11) and the taskbar
 pub const WINDOW_ICON: &[u8] = include_bytes!("../assets/icon/damast-256.png");
 
 fn home() -> PathBuf {
@@ -48,7 +48,7 @@ fn write(path: &Path, data: &[u8]) -> Result<(), String> {
     std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Startmenü und Icons neu einlesen lassen (was davon da ist).
+/// Let the menu and icon caches reload (whatever of them is available).
 fn refresh_menus() {
     for args in [
         &["update-desktop-database", &data_dir().join("applications").display().to_string()][..],
@@ -86,7 +86,7 @@ pub fn install() -> i32 {
 
 fn run_install() -> Result<Vec<String>, String> {
     let mut done = Vec::new();
-    // 1. Programm nach ~/.local/bin (außer es läuft schon von dort)
+    // 1. Program into ~/.local/bin (unless it already runs from there)
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let target = bin_path();
     let same = std::fs::canonicalize(&exe).ok() == std::fs::canonicalize(&target).ok();
@@ -94,12 +94,12 @@ fn run_install() -> Result<Vec<String>, String> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        // Über eine Hilfsdatei, damit ein laufendes Damast nicht stört
+        // Via a temporary file so that a running Damast is not disturbed
         let tmp = target.with_extension("new");
-        std::fs::copy(&exe, &tmp).map_err(|e| format!("Programm kopieren: {e}"))?;
-        std::fs::rename(&tmp, &target).map_err(|e| format!("Programm kopieren: {e}"))?;
+        std::fs::copy(&exe, &tmp).map_err(|e| trf!("Copy program: {e}", "Programm kopieren: {e}"))?;
+        std::fs::rename(&tmp, &target).map_err(|e| trf!("Copy program: {e}", "Programm kopieren: {e}"))?;
     }
-    done.push(format!("✓ Programm:   {}", target.display()));
+    done.push(trf!("✓ Program:    {}", "✓ Programm:   {}", target.display()));
 
     // 2. Icons
     for (path, data) in icon_paths() {
@@ -107,17 +107,17 @@ fn run_install() -> Result<Vec<String>, String> {
     }
     done.push(format!("✓ Icon:       {}", data_dir().join("icons/hicolor/*/apps/damast.*").display()));
 
-    // 3. Startmenü-Eintrag
+    // 3. Menu entry
     let bin = target.display().to_string();
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Damast\nGenericName=Terminal\n\
-         Comment=Terminal – das Beste aus vielen in einem\nExec={bin}\nIcon=damast\nTerminal=false\n\
+         Comment=Terminal – the best of many in one\nComment[de]=Terminal – das Beste aus vielen in einem\nExec={bin}\nIcon=damast\nTerminal=false\n\
          Categories=System;TerminalEmulator;\nKeywords=terminal;shell;ssh;konsole;damast;\n\
          StartupWMClass=damast\nActions=dropdown;\n\n\
-         [Desktop Action dropdown]\nName=Drop-down ein-/ausblenden\nExec={bin} --toggle\n"
+         [Desktop Action dropdown]\nName=Show/hide drop-down\nName[de]=Drop-down ein-/ausblenden\nExec={bin} --toggle\n"
     );
     write(&desktop_path(), entry.as_bytes())?;
-    done.push(format!("✓ Startmenü:  {}", desktop_path().display()));
+    done.push(trf!("✓ Menu entry: {}", "✓ Startmenü:  {}", desktop_path().display()));
 
     refresh_menus();
     let in_path = std::env::var("PATH")
@@ -125,12 +125,19 @@ fn run_install() -> Result<Vec<String>, String> {
         .split(':')
         .any(|p| Path::new(p) == target.parent().unwrap_or(Path::new("")));
     if !in_path {
-        done.push(format!(
+        done.push(trf!(
+            "Note: {} is not in your PATH, you will still find Damast in the application menu.",
             "Hinweis: {} ist nicht im PATH, im Startmenü findest du Damast trotzdem.",
             home().join(".local/bin").display()
         ));
     }
-    done.push("Damast ist jetzt im Startmenü (evtl. nach ein paar Sekunden).".into());
+    done.push(
+        tr!(
+            "Damast is now in the application menu (possibly after a few seconds).",
+            "Damast ist jetzt im Startmenü (evtl. nach ein paar Sekunden)."
+        )
+        .into(),
+    );
     Ok(done)
 }
 
@@ -140,12 +147,12 @@ pub fn uninstall() -> i32 {
     for path in paths {
         if path.exists() {
             match std::fs::remove_file(&path) {
-                Ok(()) => println!("✓ entfernt: {}", path.display()),
+                Ok(()) => println!("{}", trf!("✓ removed: {}", "✓ entfernt: {}", path.display())),
                 Err(err) => eprintln!("✗ {}: {err}", path.display()),
             }
         }
     }
     refresh_menus();
-    println!("Deine Einstellungen in ~/.config/damast bleiben erhalten.");
+    println!("{}", tr!("Your settings in ~/.config/damast are kept.", "Deine Einstellungen in ~/.config/damast bleiben erhalten."));
     0
 }

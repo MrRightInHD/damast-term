@@ -9,7 +9,7 @@ together in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.10), used daily on Bazzite (KDE Plasma, Wayland).
+> Status: early development (v0.11), used daily on Bazzite (KDE Plasma, Wayland).
 > Linux first, other platforms later.
 
 ## Features
@@ -77,7 +77,7 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Ctrl+Shift+E | Split stacked |
 | Alt+Arrow keys | Move between panes |
 | Ctrl+Shift+S | Sync input to all panes of the tab |
-| Ctrl+Shift+P | Command palette (themes via "Theme wählen") |
+| Ctrl+Shift+P | Command palette (themes via "Choose theme") |
 | Ctrl+Shift+F | Search (Enter = up, Shift+Enter = down, Esc closes) |
 | Ctrl+Shift+H | SSH manager (Enter = new tab, Ctrl+Enter = side by side, Ctrl+N = new host, Ctrl+E = edit) |
 | Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (copies a selected block's output if no text is selected) |
@@ -102,6 +102,7 @@ Changes apply immediately when the file is saved.
 
 | Key | Default | Description |
 |---|---|---|
+| `language` | `"auto"` | `auto` (system language), `en` or `de` – also in the palette, applies immediately |
 | `theme` | `"damast"` | Color theme (choose with Ctrl+Shift+P) |
 | `font_family` | `"JetBrains Mono"` | Any installed monospace font |
 | `font_size` | `14` | Font size |
@@ -123,8 +124,9 @@ Changes apply immediately when the file is saved.
 | `dropdown_width` | `1.0` | Drop-down width as a share of the screen (0.2–1.0) |
 | `dropdown_hide_on_blur` | `false` | Hide the drop-down when another window is clicked |
 | `image_memory_mb` | `256` | Memory for images per pane (MB), oldest images are dropped first |
+| `ai_provider` … | | See [AI assistance](#ai-assistance) |
 
-Custom themes go into `~/.config/damast/themes/<name>.toml` (see `beispiel.toml.txt` there).
+Custom themes go into `~/.config/damast/themes/<name>.toml` (see `example.toml.txt` there).
 
 ## Hooks
 
@@ -175,7 +177,7 @@ Not supported yet: Kitty animation frames and Unicode placeholders (used by some
 
 | What | How |
 |---|---|
-| Explain a failed command | Click `✗ … · erklären` next to it, or Ctrl+Shift+A |
+| Explain a failed command | Click `✗ … · explain` next to it, or Ctrl+Shift+A |
 | Explain / summarize text | Select it, then Ctrl+Shift+A (without a selection: selected or last command) |
 | Command from a description | Type `# show the biggest folders here`, then Ctrl+Enter |
 
@@ -221,10 +223,10 @@ Privacy rules:
 
 - Only what you pick is sent (selection, one command block, or your description) – never the whole
   scrollback, never automatically.
-- Passwords, tokens, private keys, `user:pass@` in URLs and similar are replaced with `[GEHEIM]` first.
+- Passwords, tokens, private keys, `user:pass@` in URLs and similar are replaced with `[SECRET]` first.
 - The AI cannot execute anything. A suggested command only lands in your prompt; you press Enter.
 - API keys are stored in KWallet / Secret Service (asked for on first use, or via the palette:
-  "KI: API-Schlüssel hinterlegen"). `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` take precedence if set.
+  "AI: set API key"). `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` take precedence if set.
   Ollama needs no key. Note: a Claude or ChatGPT chat subscription does not include API access.
 
 ## Installing
@@ -302,7 +304,7 @@ chmod 600 ~/.ssh/key
 - ~~v0.8 Images (Kitty, Sixel, iTerm2)~~ done
 - ~~v0.9 Hooks~~ done
 - ~~v0.10 AI assistance (Ollama, Claude, OpenAI)~~ done
-- v0.11 English UI by default, German as an option
+- ~~v0.11 English UI, German as an option (follows the system language)~~ done
 - Stabilization, then a public Linux beta
 
 ## Credits

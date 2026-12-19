@@ -1,11 +1,11 @@
-//! SSH-Manager: Hosts aus ~/.ssh/config, eigene Hosts, Schlüssel, Erkennung.
+//! SSH manager: hosts from ~/.ssh/config, own hosts, keys, detection.
 //!
-//! - Gelesen wird ~/.ssh/config inklusive Include-Dateien.
-//! - In Damast angelegte Hosts landen in ~/.ssh/config.d/damast.conf. Diese Datei
-//!   wird einmalig per Include oben in ~/.ssh/config eingebunden (vorher Sicherung).
-//! - Farbe, Gruppe, Favorit und "zuletzt verbunden" speichert Damast getrennt in
-//!   ~/.local/state/damast/ssh.toml, die SSH-Config bleibt davon unberührt.
-//! - Passwörter oder Schlüsselinhalte speichert Damast nie, nur den Pfad zum Schlüssel.
+//! - ~/.ssh/config is read including Include files.
+//! - Hosts created in Damast go into ~/.ssh/config.d/damast.conf. This file
+//!   is included once at the top of ~/.ssh/config (after a backup).
+//! - Damast stores color, group, favorite and "last connected" separately in
+//!   ~/.local/state/damast/ssh.toml, the SSH config stays untouched by that.
+//! - Damast never stores passwords or key contents, only the path to the key.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -17,18 +17,18 @@ const DAMAST_FILE: &str = "config.d/damast.conf";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Host {
-    /// Name, unter dem der Host in der SSH-Config steht (Host ...)
+    /// Name of the host in the SSH config (Host ...)
     pub alias: String,
     pub hostname: Option<String>,
     pub user: Option<String>,
     pub port: Option<u16>,
     pub identity: Option<String>,
-    /// Steht in damast.conf und darf von Damast geändert werden
+    /// Defined in damast.conf and may be changed by Damast
     pub editable: bool,
 }
 
 impl Host {
-    /// Kurzform für die Liste: benutzer@adresse:port
+    /// Short form for the list: user@address:port
     pub fn address(&self) -> String {
         let mut text = String::new();
         if let Some(user) = &self.user {
@@ -49,20 +49,20 @@ pub fn ssh_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_default().join(".ssh")
 }
 
-// --- Lesen ----------------------------------------------------------------------
+// --- Reading ----------------------------------------------------------------------
 
-/// Alle Hosts aus ~/.ssh/config und eingebundenen Dateien (ohne Platzhalter-Hosts).
+/// All hosts from ~/.ssh/config and included files (without wildcard hosts).
 pub fn load_hosts() -> Vec<Host> {
     let mut hosts = Vec::new();
     let dir = ssh_dir();
     let damast_file = dir.join(DAMAST_FILE);
     let mut visited = Vec::new();
     parse_file(&dir.join("config"), &dir, &damast_file, &mut hosts, &mut visited, 0);
-    // Damast-Datei auch lesen, falls das Include (noch) fehlt
+    // Read the Damast file too, in case the Include is (still) missing
     if !visited.contains(&damast_file) {
         parse_file(&damast_file, &dir, &damast_file, &mut hosts, &mut visited, 0);
     }
-    // Doppelte Namen: der erste gewinnt (wie bei ssh)
+    // Duplicate names: the first one wins (like ssh)
     let mut seen = std::collections::HashSet::new();
     hosts.retain(|h| seen.insert(h.alias.clone()));
     hosts
@@ -87,7 +87,7 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-/// Einfache Platzhalter (* und ?) im Dateinamen für Include.
+/// Simple wildcards (* and ?) in the file name for Include.
 fn wildcard_match(pattern: &str, name: &str) -> bool {
     fn matches(p: &[char], n: &[char]) -> bool {
         match (p.first(), n.first()) {
@@ -136,7 +136,7 @@ fn parse_file(
     let Ok(text) = std::fs::read_to_string(path) else { return };
     visited.push(path.to_path_buf());
     let editable = path == damast_file;
-    // Hosts des aktuellen Blocks (Host a b c -> drei Einträge)
+    // Hosts of the current block (Host a b c -> three entries)
     let mut current: Vec<usize> = Vec::new();
     for line in text.lines() {
         let Some((key, value)) = split_line(line) else { continue };
@@ -175,10 +175,10 @@ fn parse_file(
     }
 }
 
-// --- Schreiben ------------------------------------------------------------------
+// --- Writing ----------------------------------------------------------------------
 
-/// Stellt sicher, dass ~/.ssh/config die Damast-Datei einbindet.
-/// Vor der ersten Änderung wird eine Sicherung angelegt.
+/// Makes sure ~/.ssh/config includes the Damast file.
+/// A backup is created before the first change.
 fn ensure_include() -> Result<(), String> {
     let dir = ssh_dir();
     let config = dir.join("config");
@@ -192,12 +192,12 @@ fn ensure_include() -> Result<(), String> {
     if config.exists() {
         let backup = dir.join("config.damast-backup");
         if !backup.exists() {
-            std::fs::copy(&config, &backup).map_err(|e| format!("Sicherung von ~/.ssh/config fehlgeschlagen: {e}"))?;
+            std::fs::copy(&config, &backup).map_err(|e| trf!("Backup of ~/.ssh/config failed: {e}", "Sicherung von ~/.ssh/config fehlgeschlagen: {e}"))?;
         }
     }
-    // Include muss vor dem ersten Host-Block stehen, sonst gilt es nur für diesen Host
+    // Include must come before the first Host block, otherwise it only applies to that host
     let content =
-        format!("# Von Damast eingefügt: Hosts, die in Damast angelegt werden\nInclude {DAMAST_FILE}\n\n{existing}");
+        format!("# Added by Damast: hosts created in Damast\nInclude {DAMAST_FILE}\n\n{existing}");
     write_private(&config, &content)
 }
 
@@ -207,16 +207,16 @@ fn write_private(path: &Path, content: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
     }
-    std::fs::write(path, content).map_err(|e| format!("{} nicht speicherbar: {e}", path.display()))?;
+    std::fs::write(path, content).map_err(|e| trf!("Cannot save {}: {e}", "{} nicht speicherbar: {e}", path.display()))?;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     Ok(())
 }
 
-/// Schreibt alle in Damast verwalteten Hosts nach ~/.ssh/config.d/damast.conf.
+/// Writes all hosts managed in Damast to ~/.ssh/config.d/damast.conf.
 pub fn save_damast_hosts(hosts: &[Host]) -> Result<(), String> {
     ensure_include()?;
     let mut text = String::from(
-        "# Von Damast verwaltet. Änderungen hier sind möglich, Damast liest sie beim Öffnen des SSH-Fensters.\n",
+        "# Managed by Damast. You may edit this file, Damast reads it when the SSH window opens.\n",
     );
     for host in hosts.iter().filter(|h| h.editable) {
         text.push_str(&format!("\nHost {}\n", host.alias));
@@ -236,18 +236,18 @@ pub fn save_damast_hosts(hosts: &[Host]) -> Result<(), String> {
     write_private(&ssh_dir().join(DAMAST_FILE), &text)
 }
 
-// --- Schlüssel ------------------------------------------------------------------
+// --- Keys -------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Key {
-    /// Pfad wie in der Config (~/.ssh/name)
+    /// Path as in the config (~/.ssh/name)
     pub path: String,
     pub name: String,
-    /// PuTTY-Format (.ppk): von OpenSSH nicht direkt nutzbar
+    /// PuTTY format (.ppk): not directly usable by OpenSSH
     pub putty: bool,
 }
 
-/// Private Schlüssel in ~/.ssh (OpenSSH- und PuTTY-Format).
+/// Private keys in ~/.ssh (OpenSSH and PuTTY format).
 pub fn find_keys() -> Vec<Key> {
     let dir = ssh_dir();
     let mut keys = Vec::new();
@@ -271,7 +271,7 @@ pub fn find_keys() -> Vec<Key> {
     keys
 }
 
-// --- Zusatzangaben (Farbe, Gruppe, Favorit) -------------------------------------
+// --- Extra data (color, group, favorite) ------------------------------------------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct HostMeta {
@@ -309,35 +309,27 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// "vor 5 min", "gestern", "vor 3 Tagen"
+/// "5 min ago", "yesterday", "3 days ago"
 pub fn ago(timestamp: u64) -> String {
     let secs = now().saturating_sub(timestamp);
     match secs {
-        0..=59 => "gerade eben".to_string(),
-        60..=3599 => format!("vor {} min", secs / 60),
-        3600..=86_399 => format!("vor {} h", secs / 3600),
-        86_400..=172_799 => "gestern".to_string(),
-        _ => format!("vor {} Tagen", secs / 86_400),
+        0..=59 => tr!("just now", "gerade eben").to_string(),
+        60..=3599 => trf!("{} min ago", "vor {} min", secs / 60),
+        3600..=86_399 => trf!("{} h ago", "vor {} h", secs / 3600),
+        86_400..=172_799 => tr!("yesterday", "gestern").to_string(),
+        _ => trf!("{} days ago", "vor {} Tagen", secs / 86_400),
     }
 }
 
-/// Wählbare Farben (Name in der Datei, Anzeigename).
-pub const COLORS: &[(&str, &str)] = &[
-    ("red", "Rot"),
-    ("orange", "Orange"),
-    ("yellow", "Gelb"),
-    ("green", "Grün"),
-    ("cyan", "Cyan"),
-    ("blue", "Blau"),
-    ("purple", "Lila"),
-];
+/// Selectable colors (name as stored in the file).
+pub const COLORS: &[&str] = &["red", "orange", "yellow", "green", "cyan", "blue", "purple"];
 
-// --- Laufendes ssh erkennen -------------------------------------------------------
+// --- Detecting a running ssh -------------------------------------------------------
 
-/// Ziel des ssh, das gerade im Vordergrund einer Shell läuft (auch selbst getippt).
+/// Target of the ssh currently running in the foreground of a shell (also typed by hand).
 pub fn foreground_target(shell_pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{shell_pid}/stat")).ok()?;
-    // Feld 8 (tpgid) steht nach dem Programmnamen in Klammern
+    // Field 8 (tpgid) comes after the program name in parentheses
     let after = &stat[stat.rfind(')')? + 2..];
     let tpgid: i32 = after.split_whitespace().nth(5)?.parse().ok()?;
     if tpgid <= 0 {
@@ -346,7 +338,7 @@ pub fn foreground_target(shell_pid: u32) -> Option<String> {
     if tpgid as u32 != shell_pid {
         return ssh_destination(&cmdline(tpgid as u32)?);
     }
-    // Ohne Job-Steuerung (z. B. die Hülle von Damast) läuft ssh als direktes Kind
+    // Without job control (e.g. Damast's wrapper) ssh runs as a direct child
     let children = std::fs::read_to_string(format!("/proc/{shell_pid}/task/{shell_pid}/children")).ok()?;
     children.split_whitespace().filter_map(|c| c.parse::<u32>().ok()).find_map(|pid| ssh_destination(&cmdline(pid)?))
 }
@@ -356,8 +348,8 @@ fn cmdline(pid: u32) -> Option<Vec<String>> {
     Some(raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
 }
 
-/// Befehl, mit dem Damast eine Verbindung öffnet: ssh in einer kleinen Hülle, damit
-/// eine Fehlermeldung stehen bleibt, statt dass der Tab sofort zugeht.
+/// Command Damast uses to open a connection: ssh in a small wrapper, so that
+/// an error message stays visible instead of the tab closing right away.
 pub fn connect_command(alias: &str) -> (String, Vec<String>) {
     let script = r#"ssh -- "$1"; code=$?
 if [ $code -ne 0 ] && [ $code -ne 130 ]; then
@@ -367,13 +359,13 @@ fi"#;
     ("/bin/sh".to_string(), vec!["-c".to_string(), script.to_string(), "damast-ssh".to_string(), alias.to_string()])
 }
 
-/// Ziel aus einer ssh-Befehlszeile ("ssh -p 2222 max@pve01" -> "pve01").
+/// Target from an ssh command line ("ssh -p 2222 max@pve01" -> "pve01").
 pub fn ssh_destination(args: &[String]) -> Option<String> {
     let program = Path::new(args.first()?).file_name()?.to_str()?;
     if program != "ssh" {
         return None;
     }
-    // Optionen mit Wert
+    // Options with a value
     const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpQRSWw";
     let mut iter = args[1..].iter();
     while let Some(arg) = iter.next() {
@@ -381,7 +373,7 @@ pub fn ssh_destination(args: &[String]) -> Option<String> {
             if flags.is_empty() {
                 continue;
             }
-            // Wert direkt angehängt (-p2222) oder im nächsten Argument (-p 2222)
+            // Value attached directly (-p2222) or in the next argument (-p 2222)
             let last = flags.chars().last().unwrap_or(' ');
             if WITH_VALUE.contains(last) && flags.len() == 1 {
                 iter.next();

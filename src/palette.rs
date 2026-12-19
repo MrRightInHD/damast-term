@@ -1,4 +1,4 @@
-//! Befehlspalette (Strg+Shift+P): alles, was Damast kann, in einer Suchliste.
+//! Command palette (Ctrl+Shift+P): everything Damast can do in one searchable list.
 
 use iced::widget::{Space, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
@@ -14,7 +14,7 @@ pub const LIST: &str = "palette-list";
 const ROW_HEIGHT: f32 = 34.0;
 const VISIBLE_ROWS: f32 = 12.0;
 
-/// Was ein Eintrag auslöst.
+/// What an entry triggers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Action(Action),
@@ -28,6 +28,7 @@ pub enum Command {
     DropdownSetup,
     DropdownAutostart,
     EditHooks,
+    Language(&'static str),
     AiSetKey,
     AiDeleteKey,
 }
@@ -35,9 +36,9 @@ pub enum Command {
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub label: String,
-    /// Rechts angezeigt: Tastenkürzel oder Zusatzinfo
+    /// Shown on the right: shortcut or extra info
     pub hint: String,
-    /// Weitere Suchbegriffe (auch englisch)
+    /// More search terms (in both languages)
     pub keywords: &'static str,
     pub command: Command,
 }
@@ -53,7 +54,7 @@ pub struct Palette {
     pub filter: String,
     pub selected: usize,
     pub hovered: Option<usize>,
-    /// Beim Öffnen zusammengestellt
+    /// Collected when opening
     pub entries: Vec<Entry>,
 }
 
@@ -62,7 +63,7 @@ impl Palette {
         Self { entries, ..Default::default() }
     }
 
-    /// Passende Einträge, beste zuerst. Ohne Suchtext in der ursprünglichen Reihenfolge.
+    /// Matching entries, best first. Without search text in the original order.
     pub fn visible(&self) -> Vec<&Entry> {
         let query = self.filter.trim();
         if query.is_empty() {
@@ -92,8 +93,8 @@ impl Palette {
     }
 }
 
-/// Unscharfe Suche: alle Zeichen der Suche müssen in dieser Reihenfolge vorkommen.
-/// Wortanfänge und zusammenhängende Treffer zählen mehr, Lücken weniger.
+/// Fuzzy search: all characters of the query must appear in this order.
+/// Word starts and consecutive matches count more, gaps less.
 pub fn fuzzy(text: &str, query: &str) -> Option<i32> {
     let text: Vec<char> = text.to_lowercase().chars().collect();
     let mut score = 0;
@@ -120,12 +121,12 @@ pub fn view<'a>(palette: &'a Palette, ui: &'a Theme) -> Element<'a, Message> {
     let accent = to_iced(ui.accent);
 
     let header = column![
-        text("Befehle").font(FONT).size(15).color(fg),
-        text("↑↓ auswählen · Enter ausführen · Esc schließen").font(FONT).size(11).color(muted),
+        text(tr!("Commands", "Befehle")).font(FONT).size(15).color(fg),
+        text(tr!("↑↓ select · Enter run · Esc close", "↑↓ auswählen · Enter ausführen · Esc schließen")).font(FONT).size(11).color(muted),
     ]
     .spacing(4);
 
-    let filter = text_input("Befehl, Theme, SSH-Host, Tab …", &palette.filter)
+    let filter = text_input(tr!("Command, theme, SSH host, tab …", "Befehl, Theme, SSH-Host, Tab …"), &palette.filter)
         .id(FILTER_INPUT)
         .on_input(Message::PaletteFilter)
         .on_submit(Message::PaletteRun(None))
@@ -190,7 +191,7 @@ pub fn view<'a>(palette: &'a Palette, ui: &'a Theme) -> Element<'a, Message> {
         );
     }
     if visible.is_empty() {
-        list = list.push(container(text("Nichts gefunden").font(FONT).size(13).color(muted)).padding(10));
+        list = list.push(container(text(tr!("Nothing found", "Nichts gefunden")).font(FONT).size(13).color(muted)).padding(10));
     }
 
     let content = column![header, filter, scrollable(list).id(LIST).height(Length::Fill)].spacing(12);
@@ -210,7 +211,7 @@ mod tests {
     fn fuzzy_matches() {
         assert!(fuzzy("Neuer Tab", "nt").is_some());
         assert!(fuzzy("Neuer Tab", "tn").is_none());
-        // Wortanfänge schlagen Treffer mitten im Wort
+        // Word starts beat matches in the middle of a word
         assert!(fuzzy("Neuer Tab", "nt") > fuzzy("Einstellungen", "nt"));
         assert!(fuzzy("Theme wählen", "theme") > fuzzy("Teilen nebeneinander", "theme"));
     }

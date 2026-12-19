@@ -1,8 +1,8 @@
-//! Eine Terminal-Sitzung: Shell im Pseudo-Terminal (PTY) plus Bildschirmspeicher.
+//! A terminal session: shell in a pseudo terminal (PTY) plus screen buffer.
 //!
-//! Der VT-Parser und das Zeichenraster kommen von `alacritty_terminal`.
-//! Die PTY-Ausgabe wird in einem eigenen Thread gelesen; Ereignisse
-//! (neue Ausgabe, Titel, Ende der Shell, Befehle ...) gehen über einen Kanal an die App.
+//! The VT parser and the cell grid come from `alacritty_terminal`.
+//! The PTY output is read in its own thread; events
+//! (new output, title, shell exit, commands ...) go to the app over a channel.
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -26,27 +26,27 @@ use crate::blocks;
 use crate::graphics::{ImageStore, SharedImages};
 use crate::shell::{self, MarkingPty, SharedState, ShellState};
 
-/// Meldungen einer Terminal-Sitzung an die App.
+/// Messages from a terminal session to the app.
 #[derive(Debug)]
 pub enum Notice {
-    /// Ereignis von alacritty (neue Ausgabe, Titel, Ende ...)
+    /// Event from alacritty (new output, title, exit ...)
     Term(Event),
-    /// Ein Befehl wurde gestartet (für den Verlauf)
+    /// A command was started (for the history)
     CommandStarted { command: String },
-    /// Ein Befehl ist fertig (für Benachrichtigungen)
+    /// A command finished (for notifications)
     CommandFinished { command: Option<String>, exit: i32, duration: Duration },
-    /// Meldung eines Programms (OSC 9 / OSC 777)
+    /// Notification from a program (OSC 9 / OSC 777)
     Notification { title: Option<String>, body: String },
-    /// Antwort an das Programm (Kitty-Grafik, Geräteattribute)
+    /// Reply to the program (Kitty graphics, device attributes)
     Reply(Vec<u8>),
-    /// Eine Ausgabezeile passt auf einen Ausgabe-Hook (Generation, Hook, Zeile)
+    /// An output line matches an output hook (generation, hook, line)
     OutputMatch { generation: u64, hook: usize, line: String },
 }
 
-/// Meldung mit ID der Sitzung.
+/// Message with the session ID.
 pub type PtyEvent = (u64, Notice);
 
-/// Größe des Terminals in Zellen und Pixeln.
+/// Size of the terminal in cells and pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GridSize {
     pub columns: usize,
@@ -78,9 +78,9 @@ impl From<GridSize> for WindowSize {
     }
 }
 
-/// Leitet Ereignisse des Terminals an die App weiter.
-/// "Wakeup" (neue Ausgabe) wird zusammengefasst, damit bei viel Ausgabe
-/// nicht für jedes einzelne Lesen neu gezeichnet wird.
+/// Forwards terminal events to the app.
+/// "Wakeup" (new output) is coalesced, so that with a lot of output
+/// we do not redraw for every single read.
 #[derive(Clone)]
 pub struct EventProxy {
     id: u64,
@@ -97,17 +97,17 @@ impl EventListener for EventProxy {
     }
 }
 
-/// Einstellungen aus der Config, die das Terminal selbst betreffen.
+/// Settings from the config that concern the terminal itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
     pub scrollback: usize,
     pub cursor_shape: CursorShape,
     pub cursor_blink: bool,
-    /// Leer = Standard-Shell
+    /// Empty = default shell
     pub shell: String,
-    /// Shell-Integration laden (Blöcke, Highlighting, Vorschläge, Prompt-Stile)
+    /// Load the shell integration (blocks, highlighting, suggestions, prompt styles)
     pub integration: bool,
-    /// Obergrenze für Bilder im Speicher (MB)
+    /// Limit for images in memory (MB)
     pub image_memory_mb: usize,
 }
 
@@ -121,7 +121,7 @@ impl Options {
     }
 }
 
-/// Richtung beim Springen zwischen Befehlen.
+/// Direction when jumping between commands.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Jump {
     Previous,
@@ -136,14 +136,14 @@ pub struct Terminal {
     wakeup_pending: Arc<AtomicBool>,
     child_pid: u32,
     shell: SharedState,
-    /// Markierter Befehlsblock (Nummer des Prompts)
+    /// Selected command block (prompt number)
     selected_block: Cell<Option<u64>>,
     started: std::time::Instant,
     images: SharedImages,
 }
 
 impl Terminal {
-    // `..Default::default()` wird unter Windows gebraucht (zusätzliches Feld)
+    // `..Default::default()` is needed on Windows (extra field)
     #[allow(clippy::needless_update)]
     pub fn new(
         id: u64,
@@ -154,7 +154,7 @@ impl Terminal {
     ) -> std::io::Result<Self> {
         let size = GridSize { columns: 80, lines: 24, cell_width: 9.0, cell_height: 18.0 };
 
-        // Eigener Befehl (z. B. ssh) statt der Shell, dann ohne Integration
+        // Own command (e.g. ssh) instead of the shell, then without integration
         let launch = match command {
             Some((program, args)) => shell::Launch::command(program, args),
             None => shell::launch(&opts.shell, opts.integration),
@@ -205,29 +205,29 @@ impl Terminal {
         })
     }
 
-    /// Zugriff auf den Bildschirmspeicher (gesperrt, solange die Sperre gehalten wird).
+    /// Access to the screen buffer (locked as long as the lock is held).
     pub fn lock(&self) -> impl std::ops::DerefMut<Target = Term<EventProxy>> + '_ {
         self.term.lock()
     }
 
-    /// Was über die Shell bekannt ist (Blöcke, Prompt, Namen).
+    /// What is known about the shell (blocks, prompt, names).
     pub fn shell(&self) -> MutexGuard<'_, ShellState> {
         self.shell.lock().unwrap()
     }
 
-    /// Übernimmt geänderte Einstellungen (Verlauf, Cursor) aus der Config.
+    /// Applies changed settings (scrollback, cursor) from the config.
     pub fn apply_options(&self, opts: &Options) {
         self.term.lock().set_options(opts.term_config());
         self.images.lock().unwrap().set_limit(opts.image_memory_mb);
     }
 
-    /// Bilder dieser Sitzung (Kitty, Sixel, iTerm2)
+    /// Images of this session (Kitty, Sixel, iTerm2)
     pub fn images(&self) -> std::sync::MutexGuard<'_, ImageStore> {
         self.images.lock().unwrap()
     }
 
-    /// Bilder, deren Platzhalter nicht mehr im Raster stehen (gelöscht oder aus dem
-    /// Verlauf gefallen), aus dem Speicher entfernen.
+    /// Remove images whose placeholders are no longer in the grid (cleared or
+    /// scrolled out of the history) from memory.
     pub fn prune_images(&self) {
         if self.images.lock().unwrap().images.is_empty() {
             return;
@@ -252,12 +252,12 @@ impl Terminal {
         self.images.lock().unwrap().retain_visible(&alive);
     }
 
-    /// Muss aufgerufen werden, sobald die App ein "Wakeup" verarbeitet hat.
+    /// Must be called as soon as the app has handled a "Wakeup".
     pub fn wakeup_handled(&self) {
         self.wakeup_pending.store(false, Ordering::Release);
     }
 
-    /// Alle Treffer im Verlauf (oder nur in der Ausgabe eines Befehls), höchstens `limit`.
+    /// All matches in the scrollback (or only in a command's output), at most `limit`.
     pub fn search(&self, regex: &mut RegexSearch, block: Option<u64>, limit: usize) -> Vec<Match> {
         let term = self.term.lock();
         let last_column = Column(term.columns().saturating_sub(1));
@@ -273,7 +273,7 @@ impl Terminal {
         RegexIter::new(start, end, Direction::Right, &*term, regex).take(limit).collect()
     }
 
-    /// Scrollt so, dass die Zeile sichtbar ist (etwa in der Mitte).
+    /// Scrolls so that the line is visible (roughly in the middle).
     pub fn reveal(&self, line: i32) {
         let mut term = self.term.lock();
         let screen = term.screen_lines() as i32;
@@ -286,8 +286,8 @@ impl Terminal {
         term.scroll_display(Scroll::Delta(target - offset));
     }
 
-    /// Getippter Befehl: mit Shell-Integration nur die Eingabe hinter dem Prompt,
-    /// sonst die ganze Zeile mit dem Cursor (z. B. per SSH).
+    /// Typed command: with shell integration only the input after the prompt,
+    /// otherwise the whole line with the cursor (e.g. via SSH).
     pub fn typed_command(&self) -> String {
         let (integrated, at_prompt, prompt) = {
             let shell = self.shell();
@@ -303,7 +303,7 @@ impl Terminal {
         self.current_line_text()
     }
 
-    /// Text der Zeile mit dem Cursor, mit umbrochenen Zeilen davor (für "before"-Hooks).
+    /// Text of the line with the cursor, with wrapped lines before it (for "before" hooks).
     pub fn current_line_text(&self) -> String {
         let term = self.term.lock();
         let cursor = term.grid().cursor.point.line;
@@ -331,12 +331,12 @@ impl Terminal {
         text.trim().to_string()
     }
 
-    /// Seit wann die Sitzung läuft
+    /// Since when the session has been running
     pub fn age(&self) -> Duration {
         self.started.elapsed()
     }
 
-    /// Zeigt die Shell gerade ihren Prompt (Shell-Integration)?
+    /// Is the shell showing its prompt right now (shell integration)?
     pub fn at_prompt(&self) -> bool {
         self.shell().prompt_active
     }
@@ -353,7 +353,7 @@ impl Terminal {
         self.child_pid
     }
 
-    /// Aktueller Ordner der Shell (für neue Tabs, Bereiche und den Verlauf).
+    /// Current folder of the shell (for new tabs, panes and the history).
     pub fn current_dir(&self) -> Option<std::path::PathBuf> {
         std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
     }
@@ -362,13 +362,13 @@ impl Terminal {
         self.size.get()
     }
 
-    /// Bytes an die Shell senden (Tastatureingaben, Antworten, Einfügen).
+    /// Send bytes to the shell (key presses, replies, paste).
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         self.notifier.notify(bytes);
     }
 
-    /// Eingabe des Benutzers: springt zurück ans Ende des Verlaufs und
-    /// hebt eine Auswahl auf.
+    /// User input: jumps back to the end of the scrollback and
+    /// clears a selection.
     pub fn input(&self, bytes: Vec<u8>) {
         {
             let mut term = self.term.lock();
@@ -383,11 +383,11 @@ impl Terminal {
         let mut data = Vec::with_capacity(text.len() + 12);
         if bracketed {
             data.extend_from_slice(b"\x1b[200~");
-            // Steuerzeichen für das Ende des Einfügens herausfiltern
+            // Filter out the control characters that end a paste
             data.extend_from_slice(text.replace("\x1b[201~", "").as_bytes());
             data.extend_from_slice(b"\x1b[201~");
         } else {
-            // Ohne Bracketed Paste werden Zeilenumbrüche als Enter gesendet
+            // Without bracketed paste, line breaks are sent as Enter
             data.extend_from_slice(text.replace("\r\n", "\r").replace('\n', "\r").as_bytes());
         }
         self.input(data);
@@ -397,7 +397,7 @@ impl Terminal {
         if size == self.size.get() || size.columns == 0 || size.lines == 0 {
             return;
         }
-        crate::debug_log!("Sitzung {}: {} x {} Zeichen", self.id, size.columns, size.lines);
+        crate::debug_log!("session {}: {} x {} cells", self.id, size.columns, size.lines);
         self.size.set(size);
         {
             let mut images = self.images.lock().unwrap();
@@ -421,12 +421,12 @@ impl Terminal {
         self.term.lock().grid().display_offset()
     }
 
-    // --- Befehlsblöcke ---------------------------------------------------
+    // --- Command blocks ------------------------------------------------
 
-    /// Scrollt zum vorherigen/nächsten Befehl. Liefert die Nummer des Prompts.
-    /// Markiert den vorherigen/nächsten Befehl, ausgehend vom markierten (ohne Markierung:
-    /// vom letzten ausgeführten). Der Prompt, an dem gerade getippt wird, zählt nicht.
-    /// Scrollt nur, wenn der Befehl nicht sichtbar ist.
+    /// Scrolls to the previous/next command. Returns the prompt number.
+    /// Selects the previous/next command, starting from the selected one (without a selection:
+    /// from the last executed one). The prompt you are currently typing at does not count.
+    /// Only scrolls if the command is not visible.
     pub fn jump(&self, direction: Jump) -> Option<u64> {
         let mut term = self.term.lock();
         let mut prompts = blocks::all_prompts(&*term);
@@ -446,7 +446,7 @@ impl Terminal {
                 let offset = term.grid().display_offset() as i32;
                 let visible = line >= -offset && line < -offset + screen;
                 if !visible {
-                    // Zeile des Prompts an den oberen Rand holen
+                    // Bring the prompt's line to the top edge
                     let history = term.grid().history_size() as i32;
                     let target = (-line).clamp(0, history);
                     term.scroll_display(Scroll::Delta(target - offset));
@@ -462,18 +462,18 @@ impl Terminal {
         }
     }
 
-    /// Ausgabe eines Befehls als Text.
+    /// Output of a command as text.
     pub fn block_output(&self, prompt: u64) -> Option<String> {
         let term = self.term.lock();
         blocks::output_text(&*term, prompt)
     }
 
-    /// Befehl eines Blocks als Text.
+    /// Command of a block as text.
     pub fn block_command(&self, prompt: u64) -> Option<String> {
         self.shell().blocks.get(&prompt).and_then(|b| b.command.clone())
     }
 
-    // --- Auswahl -------------------------------------------------------
+    // --- Selection -----------------------------------------------------
 
     pub fn start_selection(&self, ty: SelectionType, point: Point, side: Side) {
         self.term.lock().selection = Some(Selection::new(ty, point, side));
@@ -493,8 +493,8 @@ impl Terminal {
         self.term.lock().selection_to_string().filter(|s| !s.is_empty())
     }
 
-    /// Wandelt eine Zeile/Spalte im sichtbaren Bereich in einen Punkt im
-    /// gesamten Verlauf um (berücksichtigt das Zurückscrollen).
+    /// Converts a line/column in the visible area into a point in the
+    /// whole scrollback (takes scrolling back into account).
     pub fn viewport_point(&self, line: usize, column: usize) -> Point {
         let offset = self.display_offset();
         let size = self.size.get();

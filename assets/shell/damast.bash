@@ -1,8 +1,8 @@
-# Damast Shell-Integration für bash
-# Wird von Damast automatisch geladen (bash --rcfile), die eigene ~/.bashrc
-# wird ganz normal zuerst ausgeführt. Nichts hier muss angepasst werden.
+# Damast shell integration for bash
+# Loaded automatically by Damast (bash --rcfile), your own ~/.bashrc
+# runs first as usual. Nothing here needs to be adjusted.
 
-# Systemweite und eigene Einstellungen wie bei einer normalen Shell laden
+# Load system-wide and personal settings like a normal shell
 if [ -z "$_DAMAST_SOURCED_SYSTEM" ]; then
   _DAMAST_SOURCED_SYSTEM=1
   [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
@@ -11,14 +11,14 @@ fi
 
 [[ $- == *i* ]] || return 0
 
-# "damast show bild.png" usw., auch wenn Damast nicht im PATH liegt
+# "damast show picture.png" etc., even if Damast is not in PATH
 if [[ -n $DAMAST_BIN ]] && ! command -v damast >/dev/null 2>&1; then
   damast() { "$DAMAST_BIN" "$@"; }
 fi
 [[ -n $_DAMAST_LOADED ]] && return 0
 _DAMAST_LOADED=1
 
-# PS0 (Markierung beim Befehlsstart) gibt es ab bash 4.4
+# PS0 (mark at command start) exists from bash 4.4 on
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
   return 0
 fi
@@ -39,7 +39,7 @@ _damast_b64() {
   fi
 }
 
-# Wird über PS0 beim Start eines Befehls aufgerufen (läuft in einer Subshell)
+# Called via PS0 when a command starts (runs in a subshell)
 _damast_preexec() {
   local line
   line=$(HISTTIMEFORMAT= builtin history 1)
@@ -49,7 +49,7 @@ _damast_preexec() {
   printf '\e]6973;cmd;%s\a\e]133;C\a' "$(_damast_b64 "$line")"
 }
 
-# Läuft als erstes vor jedem Prompt: Exit-Code melden
+# Runs first before every prompt: report the exit code
 _damast_precmd() {
   local ec=$?
   if [[ -n $_damast_ran ]]; then
@@ -58,7 +58,7 @@ _damast_precmd() {
   fi
   _damast_status=$ec
 
-  # Aliase, Funktionen und PATH für das Highlighting melden, wenn geändert
+  # Report aliases, functions and PATH for highlighting when they changed
   local names f
   names=$(compgen -a)
   for f in $(compgen -A function); do
@@ -76,7 +76,7 @@ _damast_precmd() {
   return $ec
 }
 
-# Git-Zweig ohne externe Programme ermitteln (schnell, auch in großen Repos)
+# Determine the git branch without external programs (fast, even in large repos)
 _damast_git_branch() {
   _damast_branch=
   local dir=$PWD head="" gitdir
@@ -100,20 +100,20 @@ _damast_git_branch() {
   else
     _damast_branch=${head:0:7}
   fi
-  # Zeichen entschärfen, die im Prompt sonst ausgeführt würden
+  # Defuse characters that would otherwise be executed in the prompt
   _damast_branch=${_damast_branch//\\/\\\\}
   _damast_branch=${_damast_branch//\$/\\\$}
   _damast_branch=${_damast_branch//\`/\\\`}
 }
 
-# Prompt-Stile. Farben sind die 16 Grundfarben, damit sie zum Theme passen.
+# Prompt styles. Colors are the 16 base colors, so they match the theme.
 _damast_build_prompt() {
   local ec=$_damast_status s="" b
   _damast_git_branch
   b=$_damast_branch
   case $_damast_style in
     damast)
-      # Powerline-Pfeil und Git-Symbol (zeichnet Damast selbst in voller Zeilenhöhe)
+      # Powerline arrow and git symbol (Damast draws them itself at full line height)
       local pl=$'\xee\x82\xb0' git=$'\xee\x82\xa0'
       if (( ec )); then
         s+='\[\e[97;41m\] ✗ '$ec' \[\e[31;44m\]'"$pl"
@@ -149,11 +149,11 @@ _damast_build_prompt() {
       if (( ec )); then s+='\n\[\e[90m\]└─\[\e[31m\]▶\[\e[0m\] '; else s+='\n\[\e[90m\]└─\[\e[32m\]▶\[\e[0m\] '; fi
       ;;
   esac
-  # Fenster-/Tab-Titel: benutzer@rechner: ordner
+  # Window/tab title: user@host: folder
   PS1='\[\e]0;\u@\h: \w\a\]'$s
 }
 
-# Läuft als letztes vor jedem Prompt: Stil anwenden und Prompt markieren
+# Runs last before every prompt: apply the style and mark the prompt
 _damast_prompt() {
   local ec=$?
   local style=none
@@ -177,8 +177,8 @@ _damast_prompt() {
   if [[ $PS1 != *'133;A'* ]]; then
     PS1='\[\e]133;A\a\]'"$PS1"'\[\e]133;B\a\]'
   fi
-  # Mehrzeiliger Prompt: bash zeichnet beim Tippen nur die letzte Zeile neu.
-  # Diese bekommt eine eigene Markierung, damit Damast die Eingabe findet.
+  # Multi-line prompt: while typing, bash only redraws the last line.
+  # That line gets its own mark, so that Damast finds the input.
   if [[ $PS1 != *'133;P'* ]]; then
     local marker='\[\e]133;P\a\]'
     if [[ $PS1 == *'\n'* ]]; then
@@ -190,8 +190,8 @@ _damast_prompt() {
   return $ec
 }
 
-# Befehlsstart markieren. Die Zuweisung im Array-Index setzt _damast_ran in der
-# aktuellen Shell (PS0 selbst wird nur ausgegeben, nicht ausgeführt).
+# Mark the command start. The assignment in the array index sets _damast_ran in the
+# current shell (PS0 itself is only printed, not executed).
 PS0=$PS0'${_damast_unused[_damast_ran=1]}$(_damast_preexec)'
 
 if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then

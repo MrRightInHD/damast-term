@@ -14,7 +14,7 @@
 //! [`iced_runtime`]: https://github.com/iced-rs/iced/tree/0.14/runtime
 //! [`winit`]: https://github.com/rust-windowing/winit
 //! [`conversion`]: crate::conversion
-#![allow(deprecated)] // Damast: Warnungen aus dem Original nicht anzeigen
+#![allow(deprecated)] // Damast: do not show warnings from the original
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/iced-rs/iced/9ab6923e943f784985e9ef9ca28b10278297225d/docs/logo.svg"
 )]
@@ -1417,9 +1417,9 @@ fn run_action<'a, P, C>(
                     ));
                 }
 
-                // Damast: Grafikteil behalten, auch wenn das letzte Fenster zugeht.
-                // Neu aufgebaut zeichnete er unter Wayland/Vulkan keine Schrift mehr
-                // (Drop-down: nach dem Wieder-Einblenden war das Fenster leer).
+                // Damast: keep the compositor, even when the last window closes.
+                // Rebuilt, it no longer drew any text on Wayland/Vulkan
+                // (drop-down: the window was empty after being shown again).
             }
             window::Action::GetOldest(channel) => {
                 let id =

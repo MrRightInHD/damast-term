@@ -1,254 +1,268 @@
 # Changelog
 
-Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung = letzte Zahl).
+Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last number).
 
-## Bekannte Einschränkungen
+## Known limitations
 
-- Unschärfe (blur) wirkt auf aktuellem KDE Plasma (Wayland) nicht: KWin bietet nur noch
-  ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
-  Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
+- Blur has no effect on current KDE Plasma (Wayland): KWin only offers
+  ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
+  Will be added once the libraries support it.
+
+## 0.11.0
+
+- English user interface, German as an option: `language = "auto"` (default) follows the system
+  language (German if LANG starts with "de", English otherwise), `"en"` and `"de"` force a language.
+  Also switchable in the palette ("Language: English" / "Sprache: Deutsch"), applies immediately.
+- Translated: palette, SSH window, search, theme picker, AI bar, hook confirmations and messages,
+  notifications, error messages, `damast --help`, `damast install`, keyboard shortcut labels
+  (Ctrl/Strg), menu and launcher entries (with German translations for KDE)
+- New config.toml and hooks.toml are created in the chosen language. Existing files stay as they are;
+  missing sections are appended in the chosen language.
+- AI answers in the UI language. The instructions to the model are now always English (small local
+  models follow them better). Hidden secrets show up as [SECRET] or [GEHEIM].
+- Code comments, shell integration scripts, README, CHANGELOG and patch notes are now English
+- Debug output (DAMAST_DEBUG) is English, except for the hook line, which follows the UI language
 
 ## 0.10.2
 
-- GitHub Models entfernt: der Dienst wurde am 30.07.2026 eingestellt (antwortete nur noch „OK“).
-  Ist noch ai_provider = "github" eingestellt, erscheint ein klarer Hinweis.
-- Standard-Anbieter ist jetzt Ollama (lokal, kostenlos, kein Schlüssel)
-- README: Einrichtung von Ollama mit AMD-Grafikkarte per Podman
+- Removed GitHub Models: the service was shut down on 2026-07-30 (it only answered "OK").
+  If ai_provider = "github" is still set, a clear notice appears.
+- The default provider is now Ollama (local, free, no key)
+- README: setting up Ollama with an AMD GPU via Podman
 
 ## 0.10.1
 
-- GitHub Models: Antwort war „nicht lesbar“, weil GitHub beim Accept-Header
-  application/vnd.github+json nur den nackten Text schickt. Jetzt application/json,
-  reine Textantworten werden zusätzlich verstanden.
-- Unlesbare Antworten zeigen Status, Typ und Anfang der Antwort
+- GitHub Models: the answer was "not readable" because GitHub sends only the bare text for the
+  Accept header application/vnd.github+json. Now application/json, and plain text answers are
+  understood as well.
+- Unreadable answers show status, type and the start of the answer
 
 ## 0.10.0
 
-- KI-Hilfe mit GitHub Models (Standard), OpenAI, Claude und Ollama (lokal oder im Netz)
-  - Strg+Shift+A: Markierung erklären bzw. markierten oder letzten Befehl erklären/zusammenfassen,
-    nochmal drücken schließt die Leiste
-  - Fehlgeschlagene Befehle zeigen „✗ … · erklären“, ein Klick erklärt den Fehler
-  - „# Beschreibung“ + Strg+Enter: Befehlsvorschlag, Enter übernimmt ihn in die Eingabezeile
-    (wird nie ausgeführt). Ohne „#“ ist Strg+Enter ein normales Enter.
-  - Antworten in einer Leiste unten (Kopieren, Esc schließt, Esc geht dabei nicht an die Shell)
-- Datenschutz: nur Ausgewähltes wird gesendet, höchstens ai_max_lines Zeilen; Passwörter, Tokens,
-  private Schlüssel, Zugangsdaten in URLs usw. werden vorher durch [GEHEIM] ersetzt;
-  ai_blocked_groups sperrt SSH-Gruppen; Vorschau beim ersten Senden pro Anbieter (ai_preview)
-- API-Schlüssel in KWallet / Secret Service (Eingabe in der Leiste oder über die Palette,
-  „KI: API-Schlüssel löschen“), alternativ GITHUB_TOKEN / OPENAI_API_KEY / ANTHROPIC_API_KEY.
-  Abgelehnter Schlüssel: Damast fragt neu.
-- Unbekanntes Modell bei GitHub Models: Fehlermeldung nennt verfügbare Modelle
-- Neue Einstellungen ai_provider, ai_model, ai_url, ai_blocked_groups, ai_preview, ai_max_lines
-  (werden in bestehende config.toml eingetragen)
+- AI help with GitHub Models (default), OpenAI, Claude and Ollama (local or on the network)
+  - Ctrl+Shift+A: explain the selection or explain/summarize the selected or last command,
+    pressing it again closes the bar
+  - Failed commands show "✗ … · explain", a click explains the error
+  - "# description" + Ctrl+Enter: suggested command, Enter puts it into the input line
+    (it is never run). Without "#", Ctrl+Enter is a normal Enter.
+  - Answers in a bar at the bottom (copy, Esc closes, the Esc does not reach the shell)
+- Privacy: only what you select is sent, at most ai_max_lines lines; passwords, tokens,
+  private keys, credentials in URLs etc. are replaced first; ai_blocked_groups blocks SSH groups;
+  preview on the first send per provider (ai_preview)
+- API keys in KWallet / Secret Service (entered in the bar or via the palette, plus
+  "delete API key"), alternatively GITHUB_TOKEN / OPENAI_API_KEY / ANTHROPIC_API_KEY.
+  A rejected key makes Damast ask again.
+- Unknown model with GitHub Models: the error message lists available models
+- New settings ai_provider, ai_model, ai_url, ai_blocked_groups, ai_preview, ai_max_lines
+  (added to existing config.toml files)
 
 ## 0.9.2
 
-- Hooks: neue Bedingung `except` (Ausnahmen), z. B. damit „Befehl fertig“ nicht beim Beenden von
-  ssh, htop, nano, less usw. auslöst
-- Tabfarbe aus einem Hook gilt jetzt auch für Rahmen und „SSH · Host“-Schild (vorher nur der Strich am Tab)
-- README: Status und Roadmap aktualisiert
+- Hooks: new condition `except` (exceptions), e.g. so that "command finished" does not fire when
+  ssh, htop, nano, less etc. end
+- A tab color from a hook now also applies to the frame and the "SSH · host" sign (before only the tab line)
+- README: status and roadmap updated
 
 ## 0.9.1
 
-- Icon „aus der Schmiede“: Damast-Stahl mit glühendem >_ (SVG und PNG 16–512 in assets/icon)
-- `damast install` richtet Programm (~/.local/bin), Icon und Startmenü-Eintrag ein,
-  `damast uninstall` entfernt sie wieder. Startmenü-Eintrag mit Aktion „Drop-down ein-/ausblenden“.
-- Fenster-Icon gesetzt, Drop-down-Starter und Autostart nutzen das Damast-Icon
+- Icon "from the forge": Damascus steel with a glowing >_ (SVG and PNG 16–512 in assets/icon)
+- `damast install` sets up program (~/.local/bin), icon and menu entry,
+  `damast uninstall` removes them again. Menu entry with the action "show/hide drop-down".
+- Window icon set, drop-down launcher and autostart use the Damast icon
 
 ## 0.9.0
 
-- Hooks in ~/.config/damast/hooks.toml („wenn X, dann Y“), Änderungen wirken sofort, Fehler mit Hinweis
-  unter den Tabs. Beim ersten Start mit kommentierten, ausgeschalteten Beispielen.
-- Auslöser: SSH-Verbindung (Host, Gruppe), Befehl fertig (Befehl, Exit-Code, Mindestdauer),
-  Text in der Ausgabe (nur echte Ausgabe, nicht Prompt und Eingabe), Ordnerwechsel, vor dem Ausführen
-- Aktionen: Befehl ausführen (mit DAMAST_*-Variablen), Text tippen (bei SSH erst nach dem Login,
-  nie in eine Passwortabfrage), Desktop-Meldung, Push, Zeilen hervorheben, Tab einfärben, Rückfrage
-- Push-Dienste: Pushover, Gotify, ntfy, Webhook (JSON passt für Discord, Home Assistant u. a.).
-  Tokens direkt, aus einer Datei oder einer Umgebungsvariablen; hooks.toml wird auf chmod 600 gesetzt.
-- Rückfrage vor gefährlichen Befehlen: J führt aus, N/Enter/Esc bricht ab (Enter absichtlich „nein“)
-- Palette: „Hooks bearbeiten“
+- Hooks in ~/.config/damast/hooks.toml ("when X, then Y"), changes apply immediately, errors show a
+  notice below the tabs. Created on first start with commented, disabled examples.
+- Triggers: SSH connection (host, group), command finished (command, exit code, minimum duration),
+  text in the output (only real output, not prompt and input), folder change, before running
+- Actions: run a command (with DAMAST_* variables), type text (with SSH only after the login,
+  never into a password prompt), desktop notification, push, highlight lines, color the tab, confirmation
+- Push services: Pushover, Gotify, ntfy, webhook (the JSON fits Discord, Home Assistant and others).
+  Tokens directly, from a file or an environment variable; hooks.toml is set to chmod 600.
+- Confirmation before dangerous commands: Y runs it, N/Enter/Esc cancels (Enter deliberately means "no")
+- Palette: "Edit hooks"
 
 ## 0.8.0
 
-- Bilder im Terminal: Kitty-Grafikprotokoll (direkt, Datei, temporäre Datei; PNG und Rohdaten,
-  zlib-komprimiert, in Teilen), Sixel und iTerm2-Inline-Bilder (auch in Teilen). Funktioniert mit
-  chafa, timg, img2sixel, yazi, fastfetch usw., auch über SSH.
-- Bilder sitzen im Text, scrollen mit und verschwinden mit clear. Animierte GIFs laufen.
-- Damast antwortet auf Kitty-Abfragen und meldet in den Geräteattributen Sixel, damit Programme
-  die Bildunterstützung erkennen
-- `damast show BILD` zeigt PNG, JPEG, GIF, WebP und BMP an (--width/--height in Zellen, px oder %).
-  In jeder Damast-Shell verfügbar, auch wenn Damast nicht im PATH liegt.
-- Speichergrenze für Bilder pro Bereich: image_memory_mb (Standard 256), älteste Bilder fallen zuerst heraus
-- Große Sequenzen werden stückweise eingesammelt, normale Textausgabe bleibt so schnell wie vorher
+- Images in the terminal: Kitty graphics protocol (direct, file, temporary file; PNG and raw data,
+  zlib-compressed, in chunks), Sixel and iTerm2 inline images (also in parts). Works with
+  chafa, timg, img2sixel, yazi, fastfetch etc., also over SSH.
+- Images sit in the text, scroll with it and disappear with clear. Animated GIFs play.
+- Damast answers Kitty queries and reports Sixel in the device attributes, so that programs
+  detect image support
+- `damast show IMAGE` shows PNG, JPEG, GIF, WebP and BMP (--width/--height in cells, px or %).
+  Available in every Damast shell, even if Damast is not in PATH.
+- Memory limit for images per pane: image_memory_mb (default 256), the oldest images are dropped first
+- Large sequences are collected piece by piece, normal text output stays as fast as before
 
 ## 0.7.2
 
-- Drop-down war nach dem Wieder-Einblenden leer (keine Schrift): iced baute beim Schließen des letzten
-  Fensters seinen Grafikteil ab und neu auf, unter Wayland/Vulkan ohne Schrift. Damast behält ihn jetzt
-  (angepasste Kopie von iced_winit unter patches/).
-- Drop-down auf dem Hauptbildschirm: Größe und Position kommen von KDE (kscreen-doctor), weil ein
-  Fenster unter Wayland seinen Bildschirm nicht erfährt. Vorher wurde mit 1920 × 1080 an Position 0,0
-  gerechnet – bei mehreren Bildschirmen landete das Drop-down zu klein in einer Ecke.
+- The drop-down was empty after being shown again (no text): when the last window closed, iced
+  dropped its graphics part and rebuilt it, without text on Wayland/Vulkan. Damast now keeps it
+  (patched copy of iced_winit in patches/).
+- Drop-down on the primary screen: size and position come from KDE (kscreen-doctor), because a
+  window on Wayland does not learn its screen. Before, 1920 × 1080 at position 0,0 was assumed –
+  with several screens the drop-down ended up too small in a corner.
 
 ## 0.7.1
 
-- Drop-down: `--toggle` blendet ein offenes Drop-down immer aus. Vorher wollte Damast es nach vorn holen,
-  wenn es nicht den Fokus hatte; das verweigert KWin unter Wayland, das Drop-down blieb dann stehen.
-- DAMAST_DEBUG=1 schreibt Fensterereignisse, Bildschirmgröße, Zellgröße und Terminalgröße mit
-  (zur Fehlersuche, z. B. bei mehreren Bildschirmen)
+- Drop-down: `--toggle` always hides an open drop-down. Before, Damast tried to bring it to the front
+  when it had no focus; KWin refuses that on Wayland, and the drop-down then stayed put.
+- DAMAST_DEBUG=1 logs window events, screen size, cell size and terminal size
+  (for debugging, e.g. with several screens)
 
 ## 0.7.0
 
-- Drop-down-Modus: `damast --dropdown` startet eine eigene Instanz mit eigenen Tabs und eigener Sitzung,
-  `damast --toggle` blendet sie ein und aus (und startet sie bei Bedarf). Ausgeblendet laufen die
-  Shells weiter. Ein zweites `--dropdown` startet keine zweite Instanz.
-- Größe über dropdown_height / dropdown_width (Anteil am Bildschirm), optional ausblenden beim
-  Wegklicken (dropdown_hide_on_blur)
-- Palette: „Drop-down in KDE einrichten“ legt Starter und KWin-Regel an (oben, ohne Rahmen, immer oben,
-  nicht in Taskleiste/Alt+Tab; kwinrulesrc wird vorher gesichert) und öffnet die Kurzbefehle.
-  „Drop-down beim Anmelden starten“ schaltet den Autostart um. In einer Distrobox wird über
-  distrobox-enter gestartet.
-- Palette im normalen Fenster: „Drop-down öffnen“, im Drop-down: „Drop-down beenden“
-- Palette, Theme-Auswahl und SSH-Fenster passen sich an kleine Fenster an (Liste bzw. Formular scrollt)
-- Hinweisleiste unter den Tabs (z. B. nach der Einrichtung), Klick schließt sie
+- Drop-down mode: `damast --dropdown` starts a separate instance with its own tabs and session,
+  `damast --toggle` shows and hides it (and starts it if needed). While hidden, the shells keep
+  running. A second `--dropdown` does not start a second instance.
+- Size via dropdown_height / dropdown_width (share of the screen), optionally hide when clicking
+  elsewhere (dropdown_hide_on_blur)
+- Palette: "Set up drop-down in KDE" creates a launcher and a KWin rule (top, no border, always on top,
+  not in the taskbar/Alt+Tab; kwinrulesrc is backed up first) and opens the shortcut settings.
+  "Start drop-down at login" toggles autostart. Inside a distrobox it starts via distrobox-enter.
+- Palette in the normal window: "Open drop-down", in the drop-down: "Quit drop-down"
+- Palette, theme picker and SSH window adapt to small windows (list or form scrolls)
+- Notice bar below the tabs (e.g. after the setup), a click closes it
 - `damast --help`
 
 ## 0.6.0
 
-- Befehlspalette (Strg+Shift+P): alle Aktionen mit Tastenkürzel, Themes (über „Theme wählen“),
-  Prompt-Stile, Tabs und SSH-Hosts in einer Liste mit unscharfer Suche („nt“ findet „Neuer Tab“).
-  Die Theme-Auswahl hat kein eigenes Kürzel mehr.
-- Suche (Strg+Shift+F) im ganzen Verlauf des aktiven Bereichs: alle Treffer markiert, Zähler,
-  Enter nach oben, Shift+Enter nach unten, Schalter für Groß-/Kleinschreibung, reguläre Ausdrücke
-  und „nur markierter Befehl“. Markierter Text wird zum Suchtext, Text und Schalter bleiben erhalten.
-- Hinweise an Tabs im Hintergrund: Punkt bei neuer Ausgabe, ✓/✗ wenn ein Befehl fertig ist,
-  oranger Punkt bei Glocke oder Meldung eines Programms (OSC 9 / OSC 777).
-  Desktop-Meldung, wenn Damast nicht im Vordergrund oder der Tab verdeckt ist (höchstens alle 3 s je Bereich),
-  dazu blinkt der Eintrag in der Taskleiste.
-- Sitzung wiederherstellen (restore_session, Standard an): Tabs, Aufteilung, Ordner, Tab-Namen, Sync
-  und SSH-Verbindungen kommen beim nächsten Start zurück. Von Hand getipptes ssh wird in einer Shell
-  neu aufgerufen. Der Bildschirminhalt wird nicht gespeichert.
-- Strg+Shift+↑/↓ markiert jetzt immer den vorherigen/nächsten Befehl, auch wenn alles auf einen
-  Bildschirm passt (vorher passierte dann nichts), und scrollt nur, wenn nötig
-- Ältere Config-Dateien bekommen fehlende Abschnitte automatisch angehängt
+- Command palette (Ctrl+Shift+P): all actions with shortcuts, themes (via "Choose theme"),
+  prompt styles, tabs and SSH hosts in one list with fuzzy search ("nt" finds "New tab").
+  The theme picker no longer has its own shortcut.
+- Search (Ctrl+Shift+F) in the whole scrollback of the active pane: all matches highlighted, counter,
+  Enter up, Shift+Enter down, switches for case sensitivity, regular expressions
+  and "selected command only". Selected text becomes the search text, text and switches are kept.
+- Notices on background tabs: dot for new output, ✓/✗ when a command finished,
+  orange dot for a bell or a program notification (OSC 9 / OSC 777).
+  Desktop notification when Damast is not in the foreground or the tab is hidden (at most every 3 s per pane),
+  and the taskbar entry flashes.
+- Restore session (restore_session, default on): tabs, splits, folders, tab names, sync
+  and SSH connections come back on the next start. ssh typed by hand is run again in a shell.
+  The screen content is not saved.
+- Ctrl+Shift+↑/↓ now always selects the previous/next command, even if everything fits on one
+  screen (before, nothing happened then), and only scrolls if needed
+- Older config files get missing sections appended automatically
 
 ## 0.5.2
 
-- Durchsichtigkeit in feinen Stufen: Auf vielen Systemen wählte iced ein Bildformat mit nur 2 Bit Alpha
-  (4 Stufen). Ab opacity ≈ 0.84 war das Fenster dadurch komplett deckend, darunter sprang es.
-  Damast bevorzugt jetzt ein Format mit 8 Bit Alpha (angepasste Kopie von iced_wgpu unter patches/).
-- opacity geht jetzt bis 0.0 (vorher stillschweigend mindestens 0.2)
-- DAMAST_DEBUG=1 zeigt beim Start die angebotenen und das gewählte Bildformat
+- Transparency in fine steps: on many systems iced chose a surface format with only 2 bits of alpha
+  (4 steps). From opacity ≈ 0.84 the window was completely opaque, below that it jumped.
+  Damast now prefers a format with 8-bit alpha (patched copy of iced_wgpu in patches/).
+- opacity now goes down to 0.0 (before silently at least 0.2)
+- DAMAST_DEBUG=1 shows the offered and the chosen surface format at startup
 
 ## 0.5.1
 
-- Mauszeiger im SSH-Fenster und in der Theme-Auswahl: normaler Pfeil statt Text-Cursor
-  (der Text-Cursor des Terminals darunter schlug durch). Hand über Einträgen, Sternen und Farbpunkten,
-  Text-Cursor nur noch im Suchfeld und in Eingabefeldern.
-- Einträge unter der Maus werden dezent hervorgehoben (die Auswahl bleibt, wo sie ist;
-  in der Theme-Auswahl wechselt das Theme also nicht schon beim Drüberfahren)
+- Mouse pointer in the SSH window and the theme picker: normal arrow instead of the text cursor
+  (the terminal's text cursor below showed through). Hand over entries, stars and color dots,
+  text cursor only in the search field and input fields.
+- Entries under the mouse are subtly highlighted (the selection stays where it is;
+  so in the theme picker the theme does not change just by hovering)
 
 ## 0.5.0
 
-- SSH-Fenster (Strg+Shift+H): alle Hosts aus ~/.ssh/config (mit Include, Muster wie web-* werden ausgelassen),
-  Suche, Gruppen, Favoriten, Farbe je Host, „zuletzt verbunden“
-- Verbinden mit Enter in neuem Tab, Strg+Enter daneben; schlägt die Verbindung fehl,
-  bleibt die Meldung stehen, bis Enter gedrückt wird
-- Hosts anlegen, bearbeiten, löschen (Strg+N / Strg+E): landen in ~/.ssh/config.d/damast.conf,
-  die per Include in ~/.ssh/config eingebunden wird (vorher Sicherung config.damast-backup).
-  Hosts aus der eigenen config sind schreibgeschützt, Gruppe/Farbe/Favorit gehen trotzdem.
-- Schlüssel wählbar aus ~/.ssh; gespeichert wird nur der Pfad (IdentityFile), nie Passwörter
-  oder Schlüsselinhalte. PuTTY-Schlüssel (.ppk) werden mit Hinweis auf puttygen angezeigt.
-- SSH-Sitzungen sind erkennbar, auch wenn ssh von Hand getippt wird: Tab heißt wie der Host,
-  SSH-Plakette und Farblinie im Tab, Rahmen in der Host-Farbe, kleines Schild „SSH · host“
-- Tab/Shift+Tab springt im Formular von Feld zu Feld
+- SSH window (Ctrl+Shift+H): all hosts from ~/.ssh/config (with Include, patterns like web-* are skipped),
+  search, groups, favorites, color per host, "last connected"
+- Connect with Enter in a new tab, Ctrl+Enter side by side; if the connection fails,
+  the message stays until Enter is pressed
+- Create, edit, delete hosts (Ctrl+N / Ctrl+E): they go into ~/.ssh/config.d/damast.conf,
+  which is included in ~/.ssh/config (backup config.damast-backup first).
+  Hosts from your own config are read-only, group/color/favorite still work.
+- Key selectable from ~/.ssh; only the path is stored (IdentityFile), never passwords
+  or key contents. PuTTY keys (.ppk) are shown with a hint about puttygen.
+- SSH sessions are recognized even if ssh is typed by hand: the tab is named like the host,
+  SSH badge and color line on the tab, frame in the host color, small "SSH · host" sign
+- Tab/Shift+Tab jumps from field to field in the form
 
 ## 0.4.2
 
-- Nummernblock: Ziffern kommen wieder an (vorher wurde die Taste ohne NumLock-Zustand
-  ausgewertet, aus 8 wurde z. B. Pfeil hoch; nur die 5 funktionierte)
+- Number pad: digits arrive again (before, the key was evaluated without the NumLock state,
+  8 became e.g. arrow up; only 5 worked)
 
 ## 0.4.1
 
-- Mehrzeilige Prompts (z. B. twoline): Highlighting und Vorschläge funktionieren jetzt.
-  Die letzte Prompt-Zeile bekommt eine eigene Markierung, weil die Shell beim Tippen nur sie neu zeichnet.
-- Alt+Pfeil rechts übernimmt das nächste Wort des Vorschlags (vorher wechselte es immer den Bereich).
-  Ohne Vorschlag wechselt Alt+Pfeil rechts wie gewohnt in den rechten Bereich.
-- Strg+Pfeil rechts übernimmt ebenfalls das nächste Wort, wenn ein Vorschlag angezeigt wird
+- Multi-line prompts (e.g. twoline): highlighting and suggestions work now.
+  The last prompt line gets its own mark, because the shell only redraws that line while typing.
+- Alt+Right accepts the next word of the suggestion (before it always switched panes).
+  Without a suggestion Alt+Right switches to the right pane as usual.
+- Ctrl+Right also accepts the next word when a suggestion is shown
 
 ## 0.4.0
 
-- Shell-Integration für bash, zsh und fish: wird beim Start automatisch geladen,
-  die eigene .bashrc/.zshrc/config.fish bleibt unverändert (abschaltbar mit shell_integration)
-- Befehlsblöcke: Streifen links grün/rot je nach Erfolg, Plakette mit Exit-Code und Dauer,
-  dünne Linie zwischen Befehlen
-- Strg+Shift+↑/↓ springt zum vorherigen/nächsten Befehl und markiert ihn
-- Klick in den linken Rand markiert einen Block; Strg+Shift+C kopiert dann die Ausgabe,
-  Strg+Shift+Alt+C den Befehl
-- Highlighting beim Tippen: Befehl grün (vorhanden) oder rot (unbekannt), Optionen, Texte,
-  Variablen, Operatoren, Kommentare; vorhandene Pfade unterstrichen. Kennt Aliase und Funktionen.
-- Vorschläge aus dem Verlauf (grau hinter dem Cursor): Pfeil rechts oder Ende übernimmt alles,
-  Alt+Pfeil rechts das nächste Wort. Quellen: bash-/zsh-/fish-Verlauf plus eigener Verlauf mit
-  Ordner (Befehle aus dem aktuellen Ordner haben Vorrang)
-- Fünf Prompt-Stile für bash und zsh: damast (Powerline), minimal, arrow, classic, twoline;
-  mit Git-Zweig und Exit-Code, Wechsel ohne Neustart über "prompt" in der Config
-- Powerline-Pfeile und -Halbkreise werden selbst gezeichnet und füllen die volle Zeilenhöhe
-- Benachrichtigung, wenn ein langer Befehl fertig ist und Damast nicht im Vordergrund ist
-- Ältere config.toml wird automatisch um die neuen Einstellungen ergänzt
-- fish behält eigene Vorschläge und eigenes Highlighting, Damast ergänzt die Blöcke
+- Shell integration for bash, zsh and fish: loaded automatically at start,
+  your own .bashrc/.zshrc/config.fish stays unchanged (can be switched off with shell_integration)
+- Command blocks: stripe on the left, green/red by success, badge with exit code and duration,
+  thin line between commands
+- Ctrl+Shift+↑/↓ jumps to the previous/next command and selects it
+- A click in the left margin selects a block; Ctrl+Shift+C then copies the output,
+  Ctrl+Shift+Alt+C the command
+- Highlighting while typing: command green (exists) or red (unknown), options, strings,
+  variables, operators, comments; existing paths underlined. Knows aliases and functions.
+- Suggestions from history (gray after the cursor): Right or End accepts everything,
+  Alt+Right the next word. Sources: bash/zsh/fish history plus Damast's own history with
+  folder (commands from the current folder take precedence)
+- Five prompt styles for bash and zsh: damast (powerline), minimal, arrow, classic, twoline;
+  with git branch and exit code, switch without restart via "prompt" in the config
+- Powerline arrows and half circles are drawn by Damast and fill the full line height
+- Notification when a long command finished and Damast is not in the foreground
+- Older config.toml files are extended with the new settings automatically
+- fish keeps its own suggestions and highlighting, Damast adds the blocks
 
 ## 0.3.3
 
-- Terminalbereich ist jetzt wirklich so durchsichtig wie in der Config eingestellt
-  (unter dem Terminal lag noch eine zweite Farbschicht, die Korrektur aus 0.3.1 hatte sie nicht erreicht)
+- The terminal area is now really as transparent as set in the config
+  (there was still a second color layer below the terminal, the fix from 0.3.1 had not reached it)
 
 ## 0.3.2
 
-- Tab-Leiste bei Transparenz deckender, damast --version
+- Tab bar more opaque with transparency, damast --version
 
 ## 0.3.1
 
-- Transparenz gleichmäßig: Tab-Leiste und Terminal sind gleich durchsichtig (vorher lagen hinter dem
-  Terminal zwei Farbschichten übereinander, die Tab-Leiste wirkte dadurch durchsichtiger)
+- Even transparency: tab bar and terminal are equally transparent (before, two color layers lay on
+  top of each other behind the terminal, so the tab bar looked more transparent)
 
 ## 0.3.0
 
-- Config-Datei ~/.config/damast/config.toml, wird beim ersten Start mit Kommentaren angelegt
-- Änderungen an der Config gelten sofort beim Speichern, ohne Neustart (außer Unschärfe)
-- Einstellbar: Theme, Schrift, Schriftgröße, Zeilenhöhe, Innenabstand, Verlauf, Cursor-Form,
-  Cursor-Blinken, Shell, Deckkraft (Transparenz), Unschärfe hinter dem Fenster (KDE)
-- Fehler in der Config werden als kurze Zeile mit Zeilennummer angezeigt, alte Werte bleiben aktiv
-- 29 eingebaute Themes, darunter Matrix, Cyberpunk, Neon, Pikachu, Gold, Silber, Bronze,
-  Catppuccin, Dracula, Nord, Gruvbox, Tokyo Night, Rosé Pine, Solarized und helle Varianten
-- Eigene Themes als Datei in ~/.config/damast/themes/ (Beispiel liegt bei)
-- Theme-Wähler (Strg+Shift+P): Live-Vorschau beim Durchgehen, Suche, Favoriten per Stern oben,
-  Enter übernimmt und speichert, Esc stellt das vorherige Theme wieder her
-- Tab-Leiste, Rahmen und Trennlinien passen sich jedem Theme an
-- Strg+Shift+0 setzt die Schriftgröße auf den Wert aus der Config zurück
+- Config file ~/.config/damast/config.toml, created with comments on first start
+- Config changes apply immediately on save, without restart (except blur)
+- Configurable: theme, font, font size, line height, padding, scrollback, cursor shape,
+  cursor blinking, shell, opacity (transparency), blur behind the window (KDE)
+- Errors in the config are shown as a short line with the line number, old values stay active
+- 29 built-in themes, including Matrix, Cyberpunk, Neon, Pikachu, Gold, Silver, Bronze,
+  Catppuccin, Dracula, Nord, Gruvbox, Tokyo Night, Rosé Pine, Solarized and light variants
+- Custom themes as files in ~/.config/damast/themes/ (an example is included)
+- Theme picker (Ctrl+Shift+P): live preview while browsing, search, favorites with a star at the top,
+  Enter applies and saves, Esc restores the previous theme
+- Tab bar, frames and dividers adapt to every theme
+- Ctrl+Shift+0 resets the font size to the value from the config
 
 ## 0.2.0
 
-- Tabs: Leiste oben mit Akzentlinie am aktiven Tab, + für neuen Tab, × und Mittelklick zum Schließen
-- Tabs umbenennen per Doppelklick (leerer Name = wieder automatischer Titel), mit der Maus verschieben
-- Splits nebeneinander (Strg+Shift+D) und untereinander (Strg+Shift+E), beliebig verschachtelt
-- Trennlinie (4 px) mit der Maus verschiebbar, leuchtet beim Darüberfahren
-- Aktiver Bereich klar erkennbar: Akzent-Rahmen, andere Bereiche abgedunkelt mit umrandetem Cursor
-- Sync (Strg+Shift+S): Eingaben gehen an alle Bereiche im Tab, orange Rahmen und SYNC-Plakette am Tab
-- Neue Tabs und Bereiche starten im Ordner des aktiven Bereichs
-- Tastenkürzel: Strg+Shift+T/W, Strg+Bild hoch/runter, Alt+1-9, Alt+Pfeiltasten
-- Beendet sich eine Shell, schließt sich nur ihr Bereich; letzter Bereich schließt den Tab
-- Fenstertitel zeigt den aktiven Tab
+- Tabs: bar at the top with an accent line on the active tab, + for a new tab, × and middle click to close
+- Rename tabs by double-click (empty name = automatic title again), move them with the mouse
+- Splits side by side (Ctrl+Shift+D) and stacked (Ctrl+Shift+E), nested as you like
+- Divider (4 px) movable with the mouse, lights up on hover
+- Active pane clearly visible: accent frame, other panes dimmed with an outlined cursor
+- Sync (Ctrl+Shift+S): input goes to all panes of the tab, orange frames and a SYNC badge on the tab
+- New tabs and panes start in the folder of the active pane
+- Shortcuts: Ctrl+Shift+T/W, Ctrl+PgUp/PgDn, Alt+1-9, Alt+arrow keys
+- When a shell exits, only its pane closes; the last pane closes the tab
+- The window title shows the active tab
 
 ## 0.1.0
 
-- Erstes Terminal-Fenster: startet die Standard-Shell, GPU-gezeichnet (Wayland und X11)
-- Farben: 16, 256 und Truecolor; fett, kursiv, unterstrichen, durchgestrichen, gedimmt, invers
-- Eingebaute Schrift JetBrains Mono mit Ligaturen; breite Zeichen und Emoji
-- Blockzeichen (Balken, Schatten, Quadranten) werden lückenlos selbst gezeichnet
-- Verlauf mit 10.000 Zeilen, Mausrad, Shift+Bild hoch/runter, dezente Scroll-Anzeige
-- Markieren mit der Maus (Doppelklick = Wort, Dreifachklick = Zeile), Mittelklick fügt ein
-- Kopieren/Einfügen mit Strg+Shift+C/V, Bracketed Paste
-- Maus-Unterstützung für Programme wie vim, htop, btop
-- Zoom mit Strg+Shift+Plus/Minus/0 und Strg+Mausrad
-- Fenstertitel vom Programm, bereinigt von Bildzeichen
-- Fenster schließt sich, wenn die Shell beendet wird
+- First terminal window: starts the default shell, GPU-rendered (Wayland and X11)
+- Colors: 16, 256 and truecolor; bold, italic, underline, strikethrough, dim, inverse
+- Built-in font JetBrains Mono with ligatures; wide characters and emoji
+- Block characters (bars, shades, quadrants) are drawn by Damast without gaps
+- 10,000 lines of scrollback, mouse wheel, Shift+PgUp/PgDn, subtle scroll indicator
+- Select with the mouse (double click = word, triple click = line), middle click pastes
+- Copy/paste with Ctrl+Shift+C/V, bracketed paste
+- Mouse support for programs like vim, htop, btop
+- Zoom with Ctrl+Shift+Plus/Minus/0 and Ctrl+mouse wheel
+- Window title from the program, cleaned of picture characters
+- The window closes when the shell exits

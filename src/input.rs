@@ -1,16 +1,16 @@
-//! Übersetzt Tastendrücke in die Byte-Folgen, die Shell und Programme erwarten
-//! (xterm-kompatibel).
+//! Translates key presses into the byte sequences shells and programs expect
+//! (xterm compatible).
 
 use alacritty_terminal::term::TermMode;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
-/// xterm-Modifikator-Parameter: 1 + Shift(1) + Alt(2) + Strg(4)
+/// xterm modifier parameter: 1 + Shift(1) + Alt(2) + Ctrl(4)
 fn modifier_param(mods: Modifiers) -> u8 {
     1 + mods.shift() as u8 + 2 * mods.alt() as u8 + 4 * mods.control() as u8
 }
 
-/// Cursor-artige Tasten: ESC [ X bzw. ESC O X (Anwendungsmodus) bzw. ESC [ 1;m X
+/// Cursor-like keys: ESC [ X or ESC O X (application mode) or ESC [ 1;m X
 fn cursor_key(letter: char, mods: Modifiers, mode: TermMode) -> Vec<u8> {
     let m = modifier_param(mods);
     if m > 1 {
@@ -22,13 +22,13 @@ fn cursor_key(letter: char, mods: Modifiers, mode: TermMode) -> Vec<u8> {
     }
 }
 
-/// Tasten der Form ESC [ n ~ bzw. ESC [ n;m ~
+/// Keys of the form ESC [ n ~ or ESC [ n;m ~
 fn tilde_key(number: u8, mods: Modifiers) -> Vec<u8> {
     let m = modifier_param(mods);
     if m > 1 { format!("\x1b[{number};{m}~").into_bytes() } else { format!("\x1b[{number}~").into_bytes() }
 }
 
-/// F1-F4: ESC O P..S bzw. ESC [ 1;m P..S
+/// F1-F4: ESC O P..S or ESC [ 1;m P..S
 fn ss3_key(letter: char, mods: Modifiers) -> Vec<u8> {
     let m = modifier_param(mods);
     if m > 1 { format!("\x1b[1;{m}{letter}").into_bytes() } else { format!("\x1bO{letter}").into_bytes() }
@@ -41,8 +41,8 @@ fn with_alt(mods: Modifiers, mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// Liefert die zu sendenden Bytes für einen Tastendruck oder `None`,
-/// wenn die Taste nichts an das Terminal sendet.
+/// Returns the bytes to send for a key press, or `None`
+/// if the key sends nothing to the terminal.
 pub fn encode(key: &Key, text: Option<&str>, mods: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
     if let Key::Named(named) = key {
         let bytes = match named {
@@ -90,7 +90,7 @@ pub fn encode(key: &Key, text: Option<&str>, mods: Modifiers, mode: TermMode) ->
         return Some(bytes);
     }
 
-    // Strg + Taste -> Steuerzeichen
+    // Ctrl + key -> control character
     if mods.control()
         && let Key::Character(c) = key
     {
@@ -113,7 +113,7 @@ pub fn encode(key: &Key, text: Option<&str>, mods: Modifiers, mode: TermMode) ->
         }
     }
 
-    // Normaler Text (inkl. Shift, AltGr, Umlaute ...)
+    // Normal text (incl. Shift, AltGr, umlauts ...)
     let text = text.filter(|t| !t.is_empty() && !t.chars().all(char::is_control))?;
     Some(with_alt(mods, text.as_bytes().to_vec()))
 }

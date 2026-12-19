@@ -1,4 +1,4 @@
-//! Die Tab-Leiste: flach, dünne Linien, Akzent am aktiven Tab.
+//! The tab bar: flat, thin lines, accent on the active tab.
 
 use iced::widget::{Space, column, container, mouse_area, row, stack, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
@@ -14,24 +14,24 @@ const MAX_LABEL: usize = 28;
 pub struct TabInfo {
     pub label: String,
     pub sync: bool,
-    /// Farbe, wenn im aktiven Bereich des Tabs ssh läuft
+    /// Color if ssh runs in the tab's active pane
     pub ssh: Option<Color>,
-    /// Was im Hintergrund passiert ist
+    /// What happened in the background
     pub badge: Option<Badge>,
-    /// Farbe aus einem Hook (geht vor der SSH-Farbe)
+    /// Color from a hook (takes precedence over the SSH color)
     pub color: Option<Color>,
 }
 
-/// Hinweis an Tabs im Hintergrund (wichtigstes zuerst).
+/// Notice on background tabs (most important first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Badge {
-    /// Neue Ausgabe
+    /// New output
     Activity,
-    /// Befehl erfolgreich fertig
+    /// Command finished successfully
     Done,
-    /// Programm hat gepiept oder eine Meldung geschickt
+    /// Program beeped or sent a notification
     Bell,
-    /// Befehl mit Fehler beendet
+    /// Command finished with an error
     Failed,
 }
 
@@ -69,7 +69,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
         let is_hovered = bar.hovered == Some(index);
 
         let label: Element<'a, Message> = match bar.renaming {
-            Some((i, value)) if i == index => text_input("Tab-Name", value)
+            Some((i, value)) if i == index => text_input(tr!("Tab name", "Tab-Name"), value)
                 .id(RENAME_INPUT)
                 .on_input(Message::RenameChanged)
                 .on_submit(Message::RenameSubmit)
@@ -133,8 +133,8 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
             .align_y(Alignment::Center)
             .style(move |_| container::Style { background: tab_bg, ..Default::default() });
 
-        // Akzentlinie oben am aktiven Tab (liegt über dem Tab)
-        // SSH-Tabs tragen ihre Farbe immer, beim aktiven Tab kräftig
+        // Accent line at the top of the active tab (lies above the tab)
+        // SSH tabs always carry their color, strong on the active tab
         let marker_color = match (tab.color.or(tab.ssh), is_active) {
             (Some(color), true) => color,
             (Some(color), false) => Color { a: 0.5, ..color },
@@ -156,7 +156,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
                 .on_enter(Message::TabHovered(Some(index)))
                 .on_exit(Message::TabHovered(None)),
         );
-        // Dünne Trennlinie zwischen den Tabs
+        // Thin divider between tabs
         tabs =
             tabs.push(container(Space::new().width(1).height(18)).style(move |_| container::Style {
                 background: Some(Background::Color(separator)),

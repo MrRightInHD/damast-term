@@ -1,6 +1,6 @@
-//! Sitzung merken und beim Start wiederherstellen: Tabs, Aufteilung, Ordner, Namen,
-//! Sync und SSH-Verbindungen. Der Bildschirminhalt wird bewusst nicht gespeichert
-//! (dort stehen oft Passwörter, Tokens oder Kundendaten).
+//! Remember the session and restore it on start: tabs, splits, folders, names,
+//! sync and SSH connections. The screen content is deliberately not saved
+//! (it often contains passwords, tokens or customer data).
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ pub struct TabState {
     pub name: Option<String>,
     #[serde(default)]
     pub sync: bool,
-    /// Nummer des fokussierten Bereichs (in der Reihenfolge von `layout`)
+    /// Number of the focused pane (in the order of `layout`)
     #[serde(default)]
     pub focus: usize,
     pub layout: Node,
@@ -28,7 +28,7 @@ pub struct TabState {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Node {
     Split {
-        /// "vertical" = nebeneinander, "horizontal" = untereinander
+        /// "vertical" = side by side, "horizontal" = stacked
         vertical: bool,
         ratio: f32,
         a: Box<Node>,
@@ -41,18 +41,18 @@ pub enum Node {
 pub struct PaneState {
     #[serde(default)]
     pub cwd: Option<PathBuf>,
-    /// Ziel einer laufenden SSH-Verbindung
+    /// Target of a running SSH connection
     #[serde(default)]
     pub ssh: Option<String>,
-    /// Über das SSH-Fenster geöffnet (Bereich besteht nur aus der Verbindung).
-    /// Sonst wurde ssh in einer Shell getippt.
+    /// Opened from the SSH window (the pane only consists of the connection).
+    /// Otherwise ssh was typed in a shell.
     #[serde(default)]
     pub ssh_managed: bool,
 }
 
 #[cfg(test)]
 impl Node {
-    /// Bereiche in fester Reihenfolge (links/oben zuerst).
+    /// Panes in a fixed order (left/top first).
     pub fn panes(&self) -> Vec<&PaneState> {
         match self {
             Node::Pane(pane) => vec![pane],
@@ -75,14 +75,14 @@ pub fn load(state_dir: &Path, file: &str) -> Option<Session> {
     (!session.tabs.is_empty()).then_some(session)
 }
 
-/// Schreibt die Sitzung, wenn sie sich geändert hat. Gibt den geschriebenen Text zurück.
+/// Writes the session if it changed. Returns the written text.
 pub fn save(state_dir: &Path, file: &str, session: &Session, last: &str) -> Option<String> {
     let text = serde_json::to_string_pretty(session).ok()?;
     if text == last {
         return None;
     }
     let _ = std::fs::create_dir_all(state_dir);
-    // Erst in eine Hilfsdatei, dann umbenennen: nie eine halbe Datei
+    // First into a temporary file, then rename: never a half-written file
     let tmp = state_dir.join(format!("{file}.tmp"));
     std::fs::write(&tmp, &text).ok()?;
     std::fs::rename(&tmp, path(state_dir, file)).ok()?;

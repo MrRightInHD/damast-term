@@ -1,9 +1,9 @@
-//! `damast show bild.png …`: zeigt Bilder im Terminal (über das iTerm2-Format, das Damast
-//! versteht). Läuft ohne Fenster und beendet sich sofort wieder.
+//! `damast show picture.png …`: shows images in the terminal (via the iTerm2 format that
+//! Damast understands). Runs without a window and exits right away.
 
 use std::io::Write;
 
-/// Gibt den Exit-Code zurück.
+/// Returns the exit code.
 pub fn run(args: &[String]) -> i32 {
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     if files.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
@@ -36,7 +36,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         };
         if image::guess_format(&data).is_err() {
-            eprintln!("damast show: {file}: kein unterstütztes Bildformat");
+            eprintln!("damast show: {file}: {}", tr!("unsupported image format", "kein unterstütztes Bildformat"));
             code = 1;
             continue;
         }

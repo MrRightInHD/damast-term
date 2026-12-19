@@ -108,8 +108,8 @@ impl Compositor {
                     format.required_features() == wgpu::Features::empty()
                 });
 
-                // Damast: Formate mit nur 2 Bit Alpha (z. B. Rgb10a2Unorm) kennen nur
-                // 4 Stufen Durchsichtigkeit. Deshalb ein Format mit 8 Bit Alpha bevorzugen.
+                // Damast: formats with only 2 bits of alpha (e.g. Rgb10a2Unorm) know only
+                // 4 levels of transparency. So prefer a format with 8-bit alpha.
                 let candidates: Vec<wgpu::TextureFormat> = formats
                     .filter(|format| {
                         wgpu::TextureFormat::is_srgb(format)

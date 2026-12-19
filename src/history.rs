@@ -1,8 +1,8 @@
-//! Befehlsverlauf für die Vorschläge (Autofill).
+//! Command history for suggestions (autofill).
 //!
-//! Quellen: der vorhandene Verlauf von bash, zsh und fish plus ein eigener
-//! Damast-Verlauf, der sich zusätzlich den Ordner merkt. So werden zuerst
-//! Befehle vorgeschlagen, die man in genau diesem Ordner schon benutzt hat.
+//! Sources: the existing history of bash, zsh and fish plus Damast's own
+//! history, which also remembers the folder. That way commands you already
+//! used in exactly this folder are suggested first.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -18,7 +18,7 @@ struct Entry {
 
 #[derive(Debug, Default)]
 pub struct History {
-    /// Älteste zuerst
+    /// Oldest first
     entries: Vec<Entry>,
     file: Option<PathBuf>,
 }
@@ -40,7 +40,7 @@ impl History {
                 add(line, None);
             }
         }
-        // zsh: ": 1700000000:0;befehl" oder nur "befehl"
+        // zsh: ": 1700000000:0;command" or just "command"
         let zsh_file = std::env::var("HISTFILE").map(PathBuf::from).unwrap_or_else(|_| home.join(".zsh_history"));
         if let Ok(bytes) = std::fs::read(&zsh_file) {
             for line in String::from_utf8_lossy(&bytes).lines() {
@@ -51,7 +51,7 @@ impl History {
                 add(command, None);
             }
         }
-        // fish: "- cmd: befehl"
+        // fish: "- cmd: command"
         let fish_file = dirs::data_dir().unwrap_or_default().join("fish/fish_history");
         if let Ok(text) = std::fs::read_to_string(fish_file) {
             for line in text.lines() {
@@ -60,7 +60,7 @@ impl History {
                 }
             }
         }
-        // Eigener Verlauf (neueste Einträge, mit Ordner): "ordner<TAB>befehl"
+        // Own history (newest entries, with folder): "folder<TAB>command"
         let file = state_dir.join("history");
         if let Ok(text) = std::fs::read_to_string(&file) {
             for line in text.lines() {
@@ -76,7 +76,7 @@ impl History {
         history
     }
 
-    /// Doppelte Befehle entfernen (der neueste bleibt) und Größe begrenzen.
+    /// Remove duplicate commands (the newest stays) and limit the size.
     fn compact(&mut self) {
         let mut newest: HashMap<(String, Option<String>), usize> = HashMap::new();
         for (index, entry) in self.entries.iter().enumerate() {
@@ -111,8 +111,8 @@ impl History {
         }
     }
 
-    /// Vorschlag für eine angefangene Eingabe: nur der fehlende Rest.
-    /// Befehle aus demselben Ordner haben Vorrang.
+    /// Suggestion for a started input: only the missing rest.
+    /// Commands from the same folder take precedence.
     pub fn suggest(&self, typed: &str, dir: Option<&Path>) -> Option<String> {
         if typed.trim().is_empty() {
             return None;
@@ -130,13 +130,13 @@ impl History {
     }
 }
 
-/// Nur das nächste Wort eines Vorschlags (für Alt+Pfeil rechts).
+/// Only the next word of a suggestion (for Alt+Right).
 pub fn next_word(suggestion: &str) -> &str {
     let mut seen_word = false;
     for (index, c) in suggestion.char_indices() {
         if c.is_whitespace() || c == '/' {
             if seen_word {
-                // Schrägstrich gehört noch zum Wort, Leerzeichen nicht
+                // A slash still belongs to the word, a space does not
                 return if c == '/' { &suggestion[..index + 1] } else { &suggestion[..index] };
             }
         } else {

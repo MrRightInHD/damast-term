@@ -1,4 +1,4 @@
-//! Theme-Wähler (Strg+Shift+P): Liste mit Live-Vorschau, Suche und Favoriten.
+//! Theme picker (Ctrl+Shift+P): list with live preview, search and favorites.
 
 use iced::widget::{Space, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
@@ -15,13 +15,13 @@ const LIST_HEIGHT: f32 = 400.0;
 pub struct Picker {
     pub filter: String,
     pub selected: usize,
-    /// Theme vor dem Öffnen, für Esc
+    /// Theme before opening, for Esc
     pub original: String,
-    /// Eintrag unter der Maus (nur Markierung, ändert die Auswahl nicht)
+    /// Entry under the mouse (highlight only, does not change the selection)
     pub hovered: Option<usize>,
 }
 
-/// Gefilterte Liste: Favoriten zuerst, dann der Rest in fester Reihenfolge.
+/// Filtered list: favorites first, then the rest in a fixed order.
 pub fn entries<'a>(themes: &'a [Theme], favorites: &[String], filter: &str) -> Vec<&'a Theme> {
     let filter = filter.trim().to_lowercase();
     let matches = |t: &&Theme| filter.is_empty() || t.label.to_lowercase().contains(&filter) || t.id.contains(&filter);
@@ -31,7 +31,7 @@ pub fn entries<'a>(themes: &'a [Theme], favorites: &[String], filter: &str) -> V
     list
 }
 
-/// Scroll-Position, damit der ausgewählte Eintrag mittig sichtbar ist.
+/// Scroll position so that the selected entry is visible in the middle.
 pub fn scroll_offset(selected: usize) -> f32 {
     (selected as f32 * ROW_HEIGHT - (LIST_HEIGHT - ROW_HEIGHT) / 2.0).max(0.0)
 }
@@ -70,12 +70,12 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
     let separator = to_iced(ui.separator);
 
     let header = column![
-        text("Theme wählen").font(FONT).size(15).color(fg),
-        text("↑↓ Vorschau · Enter übernehmen · Esc abbrechen · ★ Favorit").font(FONT).size(11).color(muted),
+        text(tr!("Choose theme", "Theme wählen")).font(FONT).size(15).color(fg),
+        text(tr!("↑↓ preview · Enter apply · Esc cancel · ★ favorite", "↑↓ Vorschau · Enter übernehmen · Esc abbrechen · ★ Favorit")).font(FONT).size(11).color(muted),
     ]
     .spacing(4);
 
-    let filter = text_input("Suchen …", &picker.filter)
+    let filter = text_input(tr!("Search …", "Suchen …"), &picker.filter)
         .id(FILTER_INPUT)
         .on_input(Message::PickerFilter)
         .on_submit(Message::PickerConfirm)
@@ -101,7 +101,7 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
             .spacing(6)
             .align_y(Alignment::Center);
         if theme.is_light() {
-            label = label.push(text("hell").font(FONT).size(10).color(muted));
+            label = label.push(text(tr!("light", "hell")).font(FONT).size(10).color(muted));
         }
 
         let content = row![star, preview(theme), label].spacing(10).align_y(Alignment::Center);
@@ -140,10 +140,10 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
         );
     }
     if list.is_empty() {
-        rows = rows.push(container(text("Kein Theme gefunden").font(FONT).size(13).color(muted)).padding(10));
+        rows = rows.push(container(text(tr!("No theme found", "Kein Theme gefunden")).font(FONT).size(13).color(muted)).padding(10));
     }
 
-    // Füllt den Platz bis zur Höchsthöhe, passt sich in kleinen Fenstern (Drop-down) an
+    // Fills the space up to the maximum height, adapts in small windows (drop-down)
     let list_view = scrollable(rows).id(LIST).height(Length::Fill);
 
     let panel = container(column![header, filter, list_view].spacing(12))
@@ -156,8 +156,8 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
             ..Default::default()
         });
 
-    // Klick neben das Fenster bricht ab, Klicks im Fenster nicht
-    // Normaler Zeiger im Fenster, sonst schlägt der Text-Zeiger des Terminals darunter durch
+    // A click next to the window cancels, clicks inside the window do not
+    // Normal pointer in the window, otherwise the terminal's text pointer shows through
     let panel = mouse_area(panel).on_press(Message::Noop).interaction(mouse::Interaction::Idle);
     mouse_area(
         container(panel)

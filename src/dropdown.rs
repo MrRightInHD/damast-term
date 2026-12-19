@@ -1,6 +1,6 @@
-//! Drop-down-Modus: eine eigene Damast-Instanz, die mit `damast --toggle` ein- und
-//! ausgeblendet wird. Die Taste vergibt KDE (Wayland erlaubt Programmen keine
-//! systemweiten Tasten), Position und "immer oben" regelt eine KWin-Fensterregel.
+//! Drop-down mode: a separate Damast instance that is shown and hidden with
+//! `damast --toggle`. KDE assigns the key (Wayland does not allow programs global
+//! keys), position and "always on top" come from a KWin window rule.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -12,7 +12,7 @@ use futures::channel::mpsc;
 
 use crate::Message;
 
-/// app_id des Drop-down-Fensters (danach sucht die KWin-Regel)
+/// app_id of the drop-down window (the KWin rule looks for it)
 pub const APP_ID: &str = "damast-dropdown";
 const RULE_GROUP: &str = "damast-dropdown";
 
@@ -27,7 +27,7 @@ fn socket_path() -> PathBuf {
     dir.join("damast-dropdown.sock")
 }
 
-/// Schickt einen Befehl an eine laufende Drop-down-Instanz. `false`, wenn keine läuft.
+/// Sends a command to a running drop-down instance. `false` if none is running.
 pub fn send(command: &str) -> bool {
     match UnixStream::connect(socket_path()) {
         Ok(mut stream) => stream.write_all(format!("{command}\n").as_bytes()).is_ok(),
@@ -35,7 +35,7 @@ pub fn send(command: &str) -> bool {
     }
 }
 
-/// Startet die Drop-down-Instanz im Hintergrund (vom Aufrufer losgelöst).
+/// Starts the drop-down instance in the background (detached from the caller).
 pub fn spawn_instance(hidden: bool) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let mut command = Command::new(exe);
@@ -46,12 +46,12 @@ pub fn spawn_instance(hidden: bool) -> std::io::Result<()> {
     command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
 }
 
-/// Nimmt Befehle von `damast --toggle` entgegen.
+/// Receives commands from `damast --toggle`.
 pub fn listen() -> impl futures::Stream<Item = Message> {
     iced::stream::channel(16, async |mut output| {
         let (sender, mut receiver) = mpsc::unbounded::<String>();
         let path = socket_path();
-        // Alte Datei von einem abgestürzten Lauf entfernen (niemand antwortet mehr darauf)
+        // Remove an old file from a crashed run (nobody answers on it any more)
         if UnixStream::connect(&path).is_err() {
             let _ = std::fs::remove_file(&path);
         }
@@ -68,7 +68,7 @@ pub fn listen() -> impl futures::Stream<Item = Message> {
                     }
                 });
             }
-            Err(err) => eprintln!("damast: Steuerkanal {} nicht verfügbar: {err}", path.display()),
+            Err(err) => eprintln!("damast: control socket {} not available: {err}", path.display()),
         }
         use futures::StreamExt;
         while let Some(command) = receiver.next().await {
@@ -79,9 +79,9 @@ pub fn listen() -> impl futures::Stream<Item = Message> {
     })
 }
 
-// --- Bildschirm ------------------------------------------------------------------
+// --- Screen ---------------------------------------------------------------------
 
-/// Hauptbildschirm in logischen Pixeln: Position und Größe.
+/// Primary screen in logical pixels: position and size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Screen {
     pub x: i32,
@@ -90,7 +90,7 @@ pub struct Screen {
     pub height: f32,
 }
 
-/// Fragt KDE nach dem Hauptbildschirm (Wayland verrät das einem Programm nicht).
+/// Asks KDE for the primary screen (Wayland does not tell a program).
 pub fn primary_screen() -> Option<Screen> {
     let mut command = host_command(&["kscreen-doctor", "-o"]);
     command.stdout(Stdio::piped());
@@ -98,10 +98,10 @@ pub fn primary_screen() -> Option<Screen> {
     parse_screens(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Liest die Ausgabe von `kscreen-doctor -o`: Bildschirm mit "priority 1",
-/// sonst der erste eingeschaltete.
+/// Reads the output of `kscreen-doctor -o`: the screen with "priority 1",
+/// otherwise the first enabled one.
 fn parse_screens(text: &str) -> Option<Screen> {
-    // Farbcodes entfernen (falls kscreen-doctor doch welche ausgibt)
+    // Remove color codes (in case kscreen-doctor prints some anyway)
     let mut clean = String::new();
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -134,7 +134,7 @@ fn parse_screens(text: &str) -> Option<Screen> {
             }
         }
         if let Some((x, y, w, h)) = geometry {
-            // Geometry ist in logischen Pixeln (Skalierung schon eingerechnet)
+            // Geometry is in logical pixels (scaling already applied)
             screens.push((primary, enabled, Screen { x, y, width: w, height: h }));
         }
     }
@@ -145,10 +145,10 @@ fn parse_screens(text: &str) -> Option<Screen> {
         .map(|(_, _, screen)| *screen)
 }
 
-// --- KDE-Einrichtung -----------------------------------------------------------
+// --- KDE setup ------------------------------------------------------------------
 
-/// Befehl, mit dem KDE Damast startet. In einer Distrobox über distrobox-enter,
-/// weil das Programm dort gebaut wurde und seine Bibliotheken braucht.
+/// Command KDE uses to start Damast. Inside a distrobox via distrobox-enter,
+/// because the program was built there and needs its libraries.
 fn launch_command(args: &str) -> String {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "damast".into());
     match std::env::var("CONTAINER_ID") {
@@ -183,7 +183,7 @@ fn kwin_rules_file() -> PathBuf {
     dirs::config_dir().unwrap_or_else(|| home().join(".config")).join("kwinrulesrc")
 }
 
-/// Legt eine Sicherung an, aber nur einmal (die erste ist der Zustand vor Damast).
+/// Creates a backup, but only once (the first one is the state before Damast).
 fn backup(path: &Path) {
     let backup = path.with_file_name(format!(
         "{}.damast-backup",
@@ -194,20 +194,21 @@ fn backup(path: &Path) {
     }
 }
 
-/// Starter für den Kurzbefehl, KWin-Regel und Neuladen von KWin.
-/// `position`: linke obere Ecke, `size`: Größe des Drop-downs (logische Pixel).
+/// Launcher for the shortcut, KWin rule and reloading KWin.
+/// `position`: top left corner, `size`: size of the drop-down (logical pixels).
 pub fn setup_kde(position: (i32, i32), size: (u32, u32)) -> Result<String, String> {
-    // 1. Starter, dem man in den KDE-Einstellungen eine Taste geben kann
+    // 1. Launcher that can get a key in the KDE settings
     let desktop = desktop_file();
     let _ = std::fs::create_dir_all(desktop.parent().unwrap_or(Path::new(".")));
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Damast Drop-down\nComment=Drop-down-Terminal ein- und ausblenden\n\
+        "[Desktop Entry]\nType=Application\nName=Damast Drop-down\nComment=Show or hide the drop-down terminal\n\
+         Comment[de]=Drop-down-Terminal ein- und ausblenden\n\
          Exec={}\nIcon=damast\nTerminal=false\nCategories=System;TerminalEmulator;\n",
         launch_command("--toggle")
     );
-    std::fs::write(&desktop, entry).map_err(|e| format!("Starter nicht geschrieben: {e}"))?;
+    std::fs::write(&desktop, entry).map_err(|e| trf!("Could not write the launcher: {e}", "Starter nicht geschrieben: {e}"))?;
 
-    // 2. KWin-Regel: oben, ohne Rahmen, immer im Vordergrund, nicht in Taskleiste und Alt+Tab
+    // 2. KWin rule: top, no border, always on top, not in the taskbar and Alt+Tab
     let rules = kwin_rules_file();
     backup(&rules);
     let text = std::fs::read_to_string(&rules).unwrap_or_default();
@@ -233,25 +234,35 @@ pub fn setup_kde(position: (i32, i32), size: (u32, u32)) -> Result<String, Strin
         ("skipswitcherrule", "2".into()),
     ];
     std::fs::write(&rules, add_rule(&text, RULE_GROUP, &rule))
-        .map_err(|e| format!("KWin-Regel nicht geschrieben: {e}"))?;
+        .map_err(|e| trf!("Could not write the KWin rule: {e}", "KWin-Regel nicht geschrieben: {e}"))?;
     let reloaded = reload_kwin();
 
-    // 3. Kurzbefehls-Einstellungen öffnen (die Taste vergibt der Benutzer dort selbst)
+    // 3. Open the shortcut settings (the user assigns the key there)
     let opened = host_command(&["systemsettings", "kcm_keys"]).spawn().is_ok();
 
-    let mut message = String::from("KWin-Regel und Starter „Damast Drop-down“ angelegt.");
+    let mut message =
+        String::from(tr!("KWin rule and launcher “Damast Drop-down” created.", "KWin-Regel und Starter „Damast Drop-down“ angelegt."));
     if !reloaded {
-        message.push_str(" KWin konnte nicht neu geladen werden: Regel wirkt nach dem nächsten Anmelden.");
+        message.push_str(tr!(
+            " KWin could not be reloaded: the rule applies after your next login.",
+            " KWin konnte nicht neu geladen werden: Regel wirkt nach dem nächsten Anmelden."
+        ));
     }
     if opened {
-        message.push_str(" In den Kurzbefehlen: „Neu hinzufügen“ → „Anwendung“ → „Damast Drop-down“, Taste z. B. F12.");
+        message.push_str(tr!(
+            " In Shortcuts: “Add New” → “Application” → “Damast Drop-down”, key e.g. F12.",
+            " In den Kurzbefehlen: „Neu hinzufügen“ → „Anwendung“ → „Damast Drop-down“, Taste z. B. F12."
+        ));
     } else {
-        message.push_str(" Taste vergeben: Systemeinstellungen → Tastatur → Kurzbefehle → „Neu hinzufügen“ → „Anwendung“ → „Damast Drop-down“.");
+        message.push_str(tr!(
+            " Assign a key: System Settings → Keyboard → Shortcuts → “Add New” → “Application” → “Damast Drop-down”.",
+            " Taste vergeben: Systemeinstellungen → Tastatur → Kurzbefehle → „Neu hinzufügen“ → „Anwendung“ → „Damast Drop-down“."
+        ));
     }
     Ok(message)
 }
 
-/// Fügt eine Regel in kwinrulesrc ein (ersetzt eine frühere Damast-Regel).
+/// Inserts a rule into kwinrulesrc (replaces an earlier Damast rule).
 fn add_rule(text: &str, group: &str, entries: &[(&str, String)]) -> String {
     let sections = parse_ini(text);
     let mut out = String::new();
@@ -268,7 +279,7 @@ fn add_rule(text: &str, group: &str, entries: &[(&str, String)]) -> String {
     if !rule_names.iter().any(|r| r == group) {
         rule_names.push(group.to_string());
     }
-    // Kopfbereich ohne Gruppe unverändert lassen
+    // Leave the header part without a group unchanged
     if let Some((_, lines)) = sections.iter().find(|(n, _)| n.is_empty()) {
         for line in lines {
             out.push_str(line);
@@ -306,7 +317,7 @@ fn parse_ini(text: &str) -> Vec<(String, Vec<String>)> {
     sections
 }
 
-/// Befehl auf dem Rechner selbst ausführen (aus einer Distrobox heraus über distrobox-host-exec).
+/// Run a command on the host itself (from inside a distrobox via distrobox-host-exec).
 fn host_command(args: &[&str]) -> Command {
     let in_box = std::env::var("CONTAINER_ID").is_ok_and(|c| !c.is_empty());
     let mut command = if in_box {
@@ -335,20 +346,21 @@ pub fn autostart_enabled() -> bool {
     autostart_file().exists()
 }
 
-/// Schaltet den Autostart beim Anmelden um. Gibt den neuen Zustand zurück.
+/// Toggles autostart at login. Returns the new state.
 pub fn toggle_autostart() -> Result<bool, String> {
     let path = autostart_file();
     if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| format!("Autostart nicht entfernt: {e}"))?;
+        std::fs::remove_file(&path).map_err(|e| trf!("Could not remove autostart: {e}", "Autostart nicht entfernt: {e}"))?;
         return Ok(false);
     }
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=Damast Drop-down\nComment=Drop-down-Terminal im Hintergrund bereithalten\n\
+        "[Desktop Entry]\nType=Application\nName=Damast Drop-down\nComment=Keep the drop-down terminal ready in the background\n\
+         Comment[de]=Drop-down-Terminal im Hintergrund bereithalten\n\
          Exec={}\nIcon=damast\nTerminal=false\nX-KDE-autostart-phase=2\n",
         launch_command("--dropdown --hidden")
     );
-    std::fs::write(&path, entry).map_err(|e| format!("Autostart nicht angelegt: {e}"))?;
+    std::fs::write(&path, entry).map_err(|e| trf!("Could not create autostart: {e}", "Autostart nicht angelegt: {e}"))?;
     Ok(true)
 }
 
@@ -374,11 +386,11 @@ mod tests {
         assert!(once.contains("rules=abc,damast-dropdown"));
         assert!(once.contains("count=2"));
         assert!(once.contains("[abc]\nDescription=Andere"));
-        // Zweimal einrichten ergibt keine doppelte Regel
+        // Setting up twice does not create a duplicate rule
         let twice = add_rule(&once, "damast-dropdown", &entries);
         assert_eq!(twice.matches("[damast-dropdown]").count(), 1);
         assert!(twice.contains("count=2"));
-        // Leere Datei
+        // Empty file
         let fresh = add_rule("", "damast-dropdown", &entries);
         assert!(fresh.starts_with("[General]\ncount=1\nrules=damast-dropdown"));
     }

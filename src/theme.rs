@@ -1,8 +1,8 @@
-//! Farbschemata von Damast: eingebaute Themes und eigene Theme-Dateien.
+//! Damast's color schemes: built-in themes and custom theme files.
 //!
-//! Ein Theme besteht aus Hintergrund, Schrift, Cursor, Auswahl und den 16
-//! Grundfarben. Die Farben der Oberfläche (Tab-Leiste, Trennlinien, Rahmen)
-//! werden daraus abgeleitet, damit jedes Theme gut lesbar bleibt.
+//! A theme consists of background, text, cursor, selection and the 16
+//! base colors. The UI colors (tab bar, dividers, frames) are derived
+//! from them so that every theme stays readable.
 
 use std::path::Path;
 
@@ -13,27 +13,27 @@ use serde::Deserialize;
 
 #[derive(Debug, Clone)]
 pub struct Theme {
-    /// Technischer Name (z. B. "tokyo-night"), so steht er in der Config
+    /// Technical name (e.g. "tokyo-night"), as written in the config
     pub id: String,
-    /// Anzeigename (z. B. "Tokyo Night")
+    /// Display name (e.g. "Tokyo Night")
     pub label: String,
     pub background: Rgb,
     pub foreground: Rgb,
     pub cursor: Rgb,
     pub selection: Rgb,
-    /// Akzentfarbe der Oberfläche (aktiver Bereich, aktiver Tab)
+    /// Accent color of the UI (active pane, active tab)
     pub accent: Rgb,
-    /// Farbe für den Sync-Modus
+    /// Color for sync mode
     pub sync: Rgb,
-    /// Hintergrund der Tab-Leiste
+    /// Background of the tab bar
     pub chrome: Rgb,
     pub separator: Rgb,
-    /// Gedämpfte Schrift (inaktive Tabs, Hinweise)
+    /// Muted text (inactive tabs, hints)
     pub muted: Rgb,
     pub scrollbar: Rgb,
-    /// Die 16 Grundfarben (0-7 normal, 8-15 hell)
+    /// The 16 base colors (0-7 normal, 8-15 bright)
     pub ansi: [Rgb; 16],
-    /// Deckkraft des Hintergrunds (0.0-1.0), kommt aus der Config
+    /// Background opacity (0.0-1.0), comes from the config
     pub opacity: f32,
 }
 
@@ -50,7 +50,7 @@ fn luminance(c: Rgb) -> f32 {
     (0.2126 * c.r as f32 + 0.7152 * c.g as f32 + 0.0722 * c.b as f32) / 255.0
 }
 
-/// Rohdaten eines Themes, aus denen die Oberflächenfarben abgeleitet werden.
+/// Raw data of a theme from which the UI colors are derived.
 struct Palette {
     id: &'static str,
     label: &'static str,
@@ -115,12 +115,12 @@ impl Theme {
         luminance(self.background) > 0.5
     }
 
-    /// Hintergrundfarbe mit Deckkraft aus der Config.
+    /// Background color with the opacity from the config.
     pub fn background_color(&self) -> Color {
         Color { a: self.opacity, ..to_iced(self.background) }
     }
 
-    /// Die Tab-Leiste ist weniger durchsichtig als der Terminalbereich.
+    /// The tab bar is less transparent than the terminal area.
     pub fn chrome_color(&self) -> Color {
         Color { a: self.chrome_opacity(), ..to_iced(self.chrome) }
     }
@@ -133,8 +133,8 @@ impl Theme {
         Color { a: self.opacity, ..to_iced(self.separator) }
     }
 
-    /// Wandelt eine Terminal-Farbe in eine Bildschirmfarbe um.
-    /// Farben, die ein Programm per OSC 4/10/11 gesetzt hat, haben Vorrang.
+    /// Converts a terminal color into a screen color.
+    /// Colors a program set via OSC 4/10/11 take precedence.
     pub fn resolve(&self, color: AnsiColor, overrides: &Colors) -> Rgb {
         match color {
             AnsiColor::Spec(rgb) => rgb,
@@ -161,7 +161,7 @@ impl Theme {
         }
     }
 
-    /// 256-Farben-Palette: 0-15 Theme, 16-231 Farbwürfel, 232-255 Graustufen.
+    /// 256-color palette: 0-15 theme, 16-231 color cube, 232-255 grayscale.
     pub fn indexed(&self, index: u8) -> Rgb {
         match index {
             0..=15 => self.ansi[index as usize],
@@ -184,7 +184,7 @@ impl Default for Theme {
     }
 }
 
-/// Abgedunkelte Variante einer Farbe (für "dim"-Text).
+/// Dimmed variant of a color (for "dim" text).
 pub fn dim(color: Rgb, background: Rgb) -> Rgb {
     mix(color, background, 0.34)
 }
@@ -193,7 +193,7 @@ pub fn to_iced(color: Rgb) -> Color {
     Color::from_rgb8(color.r, color.g, color.b)
 }
 
-// --- Eigene Themes aus Dateien ------------------------------------------------
+// --- Custom themes from files ------------------------------------------------------
 
 #[derive(Deserialize)]
 struct ThemeFile {
@@ -210,18 +210,22 @@ struct ThemeFile {
 fn parse_hex(value: &str) -> Result<Rgb, String> {
     let hex = value.trim().trim_start_matches('#');
     if hex.len() != 6 {
-        return Err(format!("Farbe \"{value}\" muss die Form #rrggbb haben"));
+        return Err(trf!("Color \"{value}\" must look like #rrggbb", "Farbe \"{value}\" muss die Form #rrggbb haben"));
     }
-    u32::from_str_radix(hex, 16).map(rgb).map_err(|_| format!("Farbe \"{value}\" ist ungültig"))
+    u32::from_str_radix(hex, 16).map(rgb).map_err(|_| trf!("Color \"{value}\" is invalid", "Farbe \"{value}\" ist ungültig"))
 }
 
-/// Lädt ein Theme aus einer TOML-Datei. Der Dateiname ist der technische Name.
+/// Loads a theme from a TOML file. The file name is the technical name.
 pub fn load_file(path: &Path) -> Result<Theme, String> {
-    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("eigenes").to_lowercase();
+    let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("custom").to_lowercase();
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let file: ThemeFile = toml::from_str(&text).map_err(|e| e.to_string())?;
     if file.colors.len() != 16 {
-        return Err(format!("\"colors\" braucht genau 16 Farben, gefunden: {}", file.colors.len()));
+        return Err(trf!(
+            "\"colors\" needs exactly 16 colors, found: {}",
+            "\"colors\" braucht genau 16 Farben, gefunden: {}",
+            file.colors.len()
+        ));
     }
     let mut ansi = [Rgb { r: 0, g: 0, b: 0 }; 16];
     for (slot, value) in ansi.iter_mut().zip(&file.colors) {
@@ -238,12 +242,12 @@ pub fn load_file(path: &Path) -> Result<Theme, String> {
     Ok(Theme::build(id, label, background, foreground, cursor, selection, accent, sync, ansi))
 }
 
-/// Alle eingebauten Themes.
+/// All built-in themes.
 pub fn builtin() -> Vec<Theme> {
     BUILTIN.iter().map(Theme::from_palette).collect()
 }
 
-// --- Eingebaute Themes -----------------------------------------------------------
+// --- Built-in themes ----------------------------------------------------------------
 
 #[rustfmt::skip]
 const BUILTIN: &[Palette] = &[
@@ -265,7 +269,7 @@ const BUILTIN: &[Palette] = &[
     Palette { id: "gold", label: "Gold", background: 0x14110a, foreground: 0xf5e6b8, cursor: 0xffd700, selection: 0x4a3e12, accent: 0xffd700, sync: 0xf07a6f,
         ansi: [0x241f12, 0xd9534f, 0x9fb85a, 0xffd700, 0x5f8fc7, 0xc084c0, 0x6fb8a8, 0xe8dcb8,
                0x55482a, 0xf07a6f, 0xbcd47a, 0xffe55c, 0x85aee0, 0xd8a6d8, 0x92d4c4, 0xfff8e0] },
-    Palette { id: "silber", label: "Silber", background: 0x16181b, foreground: 0xdfe3e8, cursor: 0xc0c7d0, selection: 0x3a3f47, accent: 0xc0c7d0, sync: 0xf0a04b,
+    Palette { id: "silber", label: "Silver", background: 0x16181b, foreground: 0xdfe3e8, cursor: 0xc0c7d0, selection: 0x3a3f47, accent: 0xc0c7d0, sync: 0xf0a04b,
         ansi: [0x25282d, 0xd07070, 0x8fbf8f, 0xd8c878, 0x7fa7d8, 0xb093c8, 0x7fc0c8, 0xc8ccd2,
                0x5a606a, 0xf09090, 0xa8d8a8, 0xf0e098, 0xa0c4f0, 0xc8b0e0, 0xa0dce4, 0xffffff] },
     Palette { id: "bronze", label: "Bronze", background: 0x1c140e, foreground: 0xe8cfb0, cursor: 0xcd7f32, selection: 0x4a3220, accent: 0xcd7f32, sync: 0xe07a5f,

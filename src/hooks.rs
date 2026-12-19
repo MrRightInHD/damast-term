@@ -1,9 +1,9 @@
-//! Hooks: "wenn X passiert, mach Y" – festgelegt in ~/.config/damast/hooks.toml.
+//! Hooks: "when X happens, do Y" – defined in ~/.config/damast/hooks.toml.
 //!
-//! Auslöser: SSH-Verbindung, Befehl fertig, Text in der Ausgabe, Ordnerwechsel und
-//! "vor dem Ausführen" (Rückfrage bei gefährlichen Befehlen).
-//! Aktionen: Befehl ausführen, Text tippen, Desktop-Meldung, Push, Hervorheben,
-//! Tab einfärben, Rückfrage.
+//! Triggers: SSH connection, command finished, text in the output, folder change and
+//! "before running" (confirmation for dangerous commands).
+//! Actions: run a command, type text, desktop notification, push, highlight,
+//! color the tab, confirmation.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 
-// --- Datei ---------------------------------------------------------------------------
+// --- File ------------------------------------------------------------------------------
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,15 +28,15 @@ struct HookFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Trigger {
-    /// SSH-Verbindung aufgebaut
+    /// SSH connection established
     Ssh,
-    /// Befehl fertig (Shell-Integration)
+    /// Command finished (shell integration)
     Finished,
-    /// Text in der Ausgabe
+    /// Text in the output
     Output,
-    /// In einen Ordner gewechselt
+    /// Changed into a folder
     Cd,
-    /// Vor dem Ausführen eines getippten Befehls
+    /// Before running a typed command
     Before,
 }
 
@@ -67,7 +67,7 @@ struct HookDef {
     #[serde(default = "yes")]
     enabled: bool,
     on: Trigger,
-    // Bedingungen
+    // Conditions
     host: Option<String>,
     group: Option<String>,
     command: Option<String>,
@@ -75,9 +75,9 @@ struct HookDef {
     min_seconds: Option<u64>,
     pattern: Option<String>,
     dir: Option<String>,
-    /// Ausnahme: passt dieses Muster, greift der Hook nicht (Befehl, Zeile, Host oder Ordner)
+    /// Exception: if this pattern matches, the hook does not apply (command, line, host or folder)
     except: Option<String>,
-    // Aktionen
+    // Actions
     run: Option<String>,
     #[serde(rename = "type")]
     type_text: Option<String>,
@@ -87,11 +87,11 @@ struct HookDef {
     highlight: Option<bool>,
     tab_color: Option<String>,
     confirm: Option<String>,
-    /// Mindestabstand in Sekunden zwischen zwei Auslösungen (Ausgabe-Hooks)
+    /// Minimum interval in seconds between two firings (output hooks)
     cooldown: Option<u64>,
 }
 
-/// Geheimnis direkt, aus einer Datei oder aus einer Umgebungsvariablen.
+/// Secret directly, from a file or from an environment variable.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Secret {
@@ -110,16 +110,16 @@ impl Secret {
         if let Some(file) = &self.file {
             return std::fs::read_to_string(expand_home(file))
                 .map(|s| s.trim().to_string())
-                .map_err(|e| format!("{what}: Datei {file}: {e}"));
+                .map_err(|e| trf!("{what}: file {file}: {e}", "{what}: Datei {file}: {e}"));
         }
         if let Some(env) = &self.env {
-            return std::env::var(env).map_err(|_| format!("{what}: Variable {env} nicht gesetzt"));
+            return std::env::var(env).map_err(|_| trf!("{what}: variable {env} not set", "{what}: Variable {env} nicht gesetzt"));
         }
-        Err(format!("{what} fehlt"))
+        Err(trf!("{what} missing", "{what} fehlt"))
     }
 }
 
-/// Liest `token`, `token_file`, `token_env` (bzw. `user`, `user_file`, `user_env`).
+/// Reads `token`, `token_file`, `token_env` (or `user`, `user_file`, `user_env`).
 macro_rules! secret_fields {
     ($name:ident { $($field:ident, $file:ident, $env:ident;)* } $($extra:tt)*) => {
         #[derive(Debug, Clone, Default, Deserialize)]
@@ -151,7 +151,7 @@ secret_fields!(Ntfy { token, token_file, token_env; } url: Option<String>, topic
 #[serde(deny_unknown_fields)]
 struct Webhook {
     url: String,
-    /// Eigener Inhalt, {title} und {message} werden ersetzt. Ohne: JSON für die gängigen Dienste.
+    /// Custom body, {title} and {message} are replaced. Without: JSON for the common services.
     body: Option<String>,
     content_type: Option<String>,
 }
@@ -165,7 +165,7 @@ struct PushConfig {
     webhook: Option<Webhook>,
 }
 
-// --- Geprüfte Hooks --------------------------------------------------------------------
+// --- Checked hooks -----------------------------------------------------------------------
 
 pub struct Hook {
     def: HookDef,
@@ -191,19 +191,19 @@ impl Hook {
         match &self.def.confirm {
             Some(text) => ctx.fill(text),
             None => match &ctx.host {
-                Some(host) => format!("Wirklich auf {host} ausführen?\n{}", ctx.line),
-                None => format!("Wirklich ausführen?\n{}", ctx.line),
+                Some(host) => trf!("Really run this on {host}?\n{}", "Wirklich auf {host} ausführen?\n{}", ctx.line),
+                None => trf!("Really run this?\n{}", "Wirklich ausführen?\n{}", ctx.line),
             },
         }
     }
 
-    /// Passt der Hook zu dieser Situation?
+    /// Does the hook match this situation?
     pub fn matches(&self, ctx: &Context) -> bool {
         let def = &self.def;
         if !def.enabled {
             return false;
         }
-        // Ausnahme gegen das, worum es beim Auslöser geht
+        // Exception against what the trigger is about
         if let Some(except) = &self.except {
             let subject = match def.on {
                 Trigger::Finished => ctx.command.as_str(),
@@ -247,7 +247,7 @@ impl Hook {
     }
 }
 
-/// Was beim Auslösen bekannt ist (für Platzhalter und Umgebungsvariablen).
+/// What is known when a hook fires (for placeholders and environment variables).
 #[derive(Debug, Clone, Default)]
 pub struct Context {
     pub command: String,
@@ -256,12 +256,12 @@ pub struct Context {
     pub host: Option<String>,
     pub group: Option<String>,
     pub dir: Option<String>,
-    /// Zeile (Ausgabe-Treffer oder getippter Befehl)
+    /// Line (output match or typed command)
     pub line: String,
 }
 
 impl Context {
-    /// Ersetzt {command}, {exit}, {duration}, {host}, {group}, {dir}, {line}.
+    /// Replaces {command}, {exit}, {duration}, {host}, {group}, {dir}, {line}.
     pub fn fill(&self, text: &str) -> String {
         let duration = self.duration.map(|d| format!("{} s", d.as_secs())).unwrap_or_default();
         text.replace("{command}", &self.command)
@@ -294,15 +294,15 @@ impl Context {
     }
 }
 
-// --- Gemeinsame Daten für Filter und Widget -------------------------------------------
+// --- Shared data for filter and widget ---------------------------------------------------
 
-/// Ausgabe-Hooks mit Aktionen: (Nummer, Muster). Der Filter prüft damit jede Zeile.
+/// Output hooks with actions: (number, pattern). The filter checks every line with them.
 static OUTPUT_WATCH: RwLock<Vec<(usize, Regex)>> = RwLock::new(Vec::new());
-/// Ausgabe-Hooks mit Hervorhebung: das Widget färbt passende Zeilen
+/// Output hooks with highlighting: the widget colors matching lines
 static HIGHLIGHT: RwLock<Vec<Regex>> = RwLock::new(Vec::new());
-/// Gibt es "before"-Hooks? Dann fängt das Widget Enter ab.
+/// Are there "before" hooks? Then the widget intercepts Enter.
 static BEFORE: AtomicBool = AtomicBool::new(false);
-/// Zählt Neuladungen mit, damit alte Treffer nicht zum falschen Hook gehen
+/// Counts reloads, so that old matches do not go to the wrong hook
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn has_before() -> bool {
@@ -313,7 +313,7 @@ pub fn watching_output() -> bool {
     OUTPUT_WATCH.read().is_ok_and(|w| !w.is_empty())
 }
 
-/// Ausgabe-Hooks, die auf diese Zeile passen: (Generation, Nummer).
+/// Output hooks matching this line: (generation, number).
 pub fn output_matches(line: &str) -> Vec<(u64, usize)> {
     let generation = GENERATION.load(Ordering::Relaxed);
     OUTPUT_WATCH
@@ -330,7 +330,7 @@ pub fn has_highlight() -> bool {
     HIGHLIGHT.read().is_ok_and(|h| !h.is_empty())
 }
 
-// --- Laden ------------------------------------------------------------------------------
+// --- Loading -----------------------------------------------------------------------------
 
 pub struct Hooks {
     pub hooks: Vec<Hook>,
@@ -344,8 +344,8 @@ impl Hooks {
         Self { hooks: Vec::new(), push: PushConfig::default(), modified: None, last_fired: HashMap::new() }
     }
 
-    /// Lädt neu, wenn sich die Datei geändert hat. `Some(Err)`: Fehler zum Anzeigen,
-    /// `Some(Ok)`: neu geladen, `None`: unverändert.
+    /// Reloads if the file changed. `Some(Err)`: error to show,
+    /// `Some(Ok)`: reloaded, `None`: unchanged.
     pub fn reload_if_changed(&mut self) -> Option<Result<(), String>> {
         let path = path();
         let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -369,7 +369,13 @@ impl Hooks {
                         RegexBuilder::new(p)
                             .case_insensitive(true)
                             .build()
-                            .map_err(|_| format!("hooks.toml, Hook „{}“: {what} ist kein gültiges Muster", def.name))
+                            .map_err(|_| {
+                                trf!(
+                                    "hooks.toml, hook “{}”: {what} is not a valid pattern",
+                                    "hooks.toml, Hook „{}“: {what} ist kein gültiges Muster",
+                                    def.name
+                                )
+                            })
                     })
                     .transpose()
             };
@@ -383,12 +389,16 @@ impl Hooks {
                 _ => None,
             };
             if let Some(field) = missing {
-                return Err(format!("hooks.toml, Hook „{}“: {field} fehlt", def.name));
+                return Err(trf!("hooks.toml, hook “{}”: {field} missing", "hooks.toml, Hook „{}“: {field} fehlt", def.name));
             }
             if let Some(list) = &def.push {
                 for provider in list.list() {
                     if !["pushover", "gotify", "ntfy", "webhook"].contains(&provider.as_str()) {
-                        return Err(format!("hooks.toml, Hook „{}“: unbekannter Push-Dienst „{provider}“", def.name));
+                        return Err(trf!(
+                            "hooks.toml, hook “{}”: unknown push service “{provider}”",
+                            "hooks.toml, Hook „{}“: unbekannter Push-Dienst „{provider}“",
+                            def.name
+                        ));
                     }
                 }
             }
@@ -401,7 +411,7 @@ impl Hooks {
         Ok(())
     }
 
-    /// Gibt Filter und Widget die aktuellen Muster.
+    /// Gives filter and widget the current patterns.
     fn publish(&self) {
         GENERATION.fetch_add(1, Ordering::Relaxed);
         let active = || self.hooks.iter().enumerate().filter(|(_, h)| h.def.enabled);
@@ -422,7 +432,7 @@ impl Hooks {
         BEFORE.store(active().any(|(_, h)| h.def.on == Trigger::Before), Ordering::Relaxed);
     }
 
-    /// Passende Hooks für einen Auslöser (Nummern).
+    /// Matching hooks for a trigger (numbers).
     pub fn matching(&self, trigger: Trigger, ctx: &Context) -> Vec<usize> {
         self.hooks.iter().enumerate().filter(|(_, h)| h.def.on == trigger && h.matches(ctx)).map(|(i, _)| i).collect()
     }
@@ -431,7 +441,7 @@ impl Hooks {
         GENERATION.load(Ordering::Relaxed)
     }
 
-    /// Mindestabstand eingehalten? (Ausgabe-Hooks: Standard 10 s)
+    /// Minimum interval kept? (output hooks: default 10 s)
     pub fn ready(&mut self, index: usize) -> bool {
         let Some(hook) = self.hooks.get(index) else { return false };
         let default = if hook.def.on == Trigger::Output { 10 } else { 0 };
@@ -444,12 +454,12 @@ impl Hooks {
         true
     }
 
-    /// Führt die Aktionen aus, die ohne Terminal auskommen: Befehl, Meldung, Push.
-    /// Tippen, Hervorheben und Tabfarbe erledigt die App.
+    /// Runs the actions that need no terminal: command, notification, push.
+    /// Typing, highlighting and tab color are handled by the app.
     pub fn run_side_effects(&self, index: usize, ctx: &Context) {
         let Some(hook) = self.hooks.get(index) else { return };
         let def = &hook.def;
-        crate::debug_log!("Hook „{}“ ausgelöst", def.name);
+        crate::debug_log!("{}", trf!("hook “{}” fired", "Hook „{}“ ausgelöst", def.name));
         let message = def.message.as_ref().map(|m| ctx.fill(m)).unwrap_or_else(|| default_message(def.on, ctx));
         if let Some(run) = &def.run {
             let mut command = std::process::Command::new("sh");
@@ -457,7 +467,7 @@ impl Hooks {
             command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
             command.stderr(std::process::Stdio::null());
             if let Err(err) = command.spawn() {
-                eprintln!("damast: Hook „{}“: Befehl nicht gestartet: {err}", def.name);
+                eprintln!("damast: hook “{}”: command not started: {err}", def.name);
             }
         }
         if let Some(text) = &def.notify {
@@ -470,9 +480,9 @@ impl Hooks {
                 let (title, message) = (def.name.clone(), message.clone());
                 std::thread::spawn(move || {
                     if let Err(err) = send_push(&push, &provider, &title, &message) {
-                        eprintln!("damast: Push über {provider}: {err}");
+                        eprintln!("damast: push via {provider}: {err}");
                         crate::send_notification(
-                            "Damast: Push fehlgeschlagen",
+                            tr!("Damast: push failed", "Damast: Push fehlgeschlagen"),
                             &format!("{provider}: {err}"),
                             "dialog-error",
                         );
@@ -484,7 +494,7 @@ impl Hooks {
 }
 
 impl Hook {
-    /// Hat der Hook Aktionen außer Hervorheben?
+    /// Does the hook have actions besides highlighting?
     fn has_alert(&self) -> bool {
         let d = &self.def;
         d.run.is_some() || d.notify.is_some() || d.push.is_some() || d.type_text.is_some()
@@ -495,23 +505,23 @@ fn default_message(trigger: Trigger, ctx: &Context) -> String {
     match trigger {
         Trigger::Finished => match ctx.exit {
             Some(0) => format!("✓ {} ({})", ctx.command, ctx.fill("{duration}")),
-            Some(code) => format!("✗ {} – Fehler {code} ({})", ctx.command, ctx.fill("{duration}")),
+            Some(code) => trf!("✗ {} – error {code} ({})", "✗ {} – Fehler {code} ({})", ctx.command, ctx.fill("{duration}")),
             None => ctx.command.clone(),
         },
         Trigger::Ssh => format!("SSH: {}", ctx.host.as_deref().unwrap_or("")),
-        Trigger::Cd => format!("Ordner: {}", ctx.dir.as_deref().unwrap_or("")),
+        Trigger::Cd => trf!("Folder: {}", "Ordner: {}", ctx.dir.as_deref().unwrap_or("")),
         Trigger::Output | Trigger::Before => ctx.line.clone(),
     }
 }
 
-// --- Push ---------------------------------------------------------------------------------
+// --- Push ----------------------------------------------------------------------------------
 
 fn send_push(config: &PushConfig, provider: &str, title: &str, message: &str) -> Result<(), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into();
     let fail = |e: ureq::Error| e.to_string();
     match provider {
         "pushover" => {
-            let c = config.pushover.as_ref().ok_or("[push.pushover] fehlt")?;
+            let c = config.pushover.as_ref().ok_or(tr!("[push.pushover] missing", "[push.pushover] fehlt"))?;
             let (token, user) = (c.token()?, c.user()?);
             agent
                 .post("https://api.pushover.net/1/messages.json")
@@ -519,7 +529,7 @@ fn send_push(config: &PushConfig, provider: &str, title: &str, message: &str) ->
                 .map_err(fail)?;
         }
         "gotify" => {
-            let c = config.gotify.as_ref().ok_or("[push.gotify] fehlt")?;
+            let c = config.gotify.as_ref().ok_or(tr!("[push.gotify] missing", "[push.gotify] fehlt"))?;
             let url = format!("{}/message", c.url.trim_end_matches('/'));
             let body = serde_json_like(&[
                 ("title", title.to_string()),
@@ -534,7 +544,7 @@ fn send_push(config: &PushConfig, provider: &str, title: &str, message: &str) ->
                 .map_err(fail)?;
         }
         "ntfy" => {
-            let c = config.ntfy.as_ref().ok_or("[push.ntfy] fehlt")?;
+            let c = config.ntfy.as_ref().ok_or(tr!("[push.ntfy] missing", "[push.ntfy] fehlt"))?;
             let base = c.url.as_deref().unwrap_or("https://ntfy.sh").trim_end_matches('/');
             let mut request = agent.post(&format!("{base}/{}", c.topic)).header("Title", title);
             if let Ok(token) = c.token() {
@@ -543,13 +553,13 @@ fn send_push(config: &PushConfig, provider: &str, title: &str, message: &str) ->
             request.send(message).map_err(fail)?;
         }
         "webhook" => {
-            let c = config.webhook.as_ref().ok_or("[push.webhook] fehlt")?;
+            let c = config.webhook.as_ref().ok_or(tr!("[push.webhook] missing", "[push.webhook] fehlt"))?;
             let (body, content_type) = match &c.body {
                 Some(template) => (
                     template.replace("{title}", title).replace("{message}", message),
                     c.content_type.clone().unwrap_or_else(|| "application/json".into()),
                 ),
-                // Passt für Discord (content), Home Assistant, Matrix-Bots und eigene Dienste
+                // Fits Discord (content), Home Assistant, Matrix bots and custom services
                 None => (
                     serde_json_like(&[
                         ("title", title.to_string()),
@@ -562,12 +572,12 @@ fn send_push(config: &PushConfig, provider: &str, title: &str, message: &str) ->
             };
             agent.post(&c.url).header("Content-Type", &content_type).send(body).map_err(fail)?;
         }
-        other => return Err(format!("unbekannter Push-Dienst {other}")),
+        other => return Err(trf!("unknown push service {other}", "unbekannter Push-Dienst {other}")),
     }
     Ok(())
 }
 
-/// Kleines JSON-Objekt aus Text-Feldern (Zahlen als Zahl).
+/// Small JSON object from text fields (numbers as numbers).
 fn serde_json_like(fields: &[(&str, String)]) -> String {
     let mut map = serde_json::Map::new();
     for (key, value) in fields {
@@ -577,22 +587,22 @@ fn serde_json_like(fields: &[(&str, String)]) -> String {
     serde_json::Value::Object(map).to_string()
 }
 
-// --- Hilfen --------------------------------------------------------------------------------
+// --- Helpers -------------------------------------------------------------------------------
 
 pub fn path() -> PathBuf {
     crate::config::dir().join("hooks.toml")
 }
 
-/// Legt die Datei mit Beispielen an, falls es sie noch nicht gibt.
+/// Creates the file with examples if it does not exist yet.
 pub fn ensure_exists() {
     let path = path();
     if !path.exists() {
-        let _ = std::fs::write(&path, TEMPLATE);
+        let _ = std::fs::write(&path, tr!(TEMPLATE_EN, TEMPLATE_DE));
         restrict_permissions(&path);
     }
 }
 
-/// Nur der Benutzer darf lesen (dort können Push-Tokens stehen).
+/// Only the user may read it (it can contain push tokens).
 fn restrict_permissions(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = std::fs::metadata(path)
@@ -609,7 +619,7 @@ fn expand_home(path: &str) -> String {
     }
 }
 
-/// Einfache Platzhalter: * beliebig viele Zeichen, ? genau eins.
+/// Simple wildcards: * any number of characters, ? exactly one.
 fn glob(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
@@ -637,7 +647,103 @@ fn glob(pattern: &str, text: &str) -> bool {
     pi == p.len()
 }
 
-const TEMPLATE: &str = r##"# Damast-Hooks: "wenn X passiert, mach Y".
+const TEMPLATE_EN: &str = r##"# Damast hooks: "when X happens, do Y".
+# Changes take effect immediately. All examples are switched off (enabled = false).
+#
+# Triggers (on):
+#   "ssh"       SSH connection established         Conditions: host, group
+#   "finished"  Command finished (shell integration) Conditions: command, exit ("error"/"ok"/"any"), min_seconds
+#   "output"    Text in the output                 Condition:  pattern (regular expression)
+#   "cd"        Changed into a folder              Condition:  dir (with * and ?)
+#   "before"    Before running (Enter)             Conditions: command (regular expression), host, group
+#   For all:    except = pattern for exceptions (command, line, host or folder), e.g. '^(ssh|htop)\b'
+#
+# Actions:
+#   run       = command on this machine (sh -c). Variables: DAMAST_HOOK, DAMAST_COMMAND,
+#               DAMAST_EXIT, DAMAST_DURATION, DAMAST_HOST, DAMAST_GROUP, DAMAST_DIR, DAMAST_LINE
+#   type      = type text into the terminal ("\n" = Enter)
+#   notify    = desktop notification ("" = default text)
+#   push      = "pushover", "gotify", "ntfy", "webhook" or a list of them
+#   message   = text for notification and push
+#   highlight = highlight the line (only "output", default: on)
+#   tab_color = color the tab: "red", "orange", "yellow", "green", "cyan", "blue", "purple"
+#               (only "ssh" and "cd", as long as the connection or folder lasts)
+#   confirm   = confirmation text (only "before")
+#   cooldown  = seconds until the hook may fire again (default for "output": 10)
+#   enabled   = false switches a hook off (default: on)
+#
+# Placeholders in texts: {command} {exit} {duration} {host} {group} {dir} {line}
+#
+# Only you can read this file (chmod 600). If you want to share or back it up,
+# read tokens from a file or a variable instead:
+#   token = "…"   or   token_file = "~/.secrets/pushover"   or   token_env = "PUSHOVER_TOKEN"
+
+# --- Push services (fill in only the ones you need) ---
+
+# [push.pushover]
+# token = "application token"
+# user = "user key"
+
+# [push.gotify]
+# url = "https://gotify.example.org"
+# token = "app token"
+# priority = 5
+
+# [push.ntfy]
+# url = "https://ntfy.sh"          # or your own server
+# topic = "my-secret-topic"
+# token = ""                       # only for a protected topic
+
+# [push.webhook]
+# url = "https://discord.com/api/webhooks/…"
+# Without body, JSON with title, message, content (Discord) and text is sent.
+# body = '{"text": "{title}: {message}"}'
+
+# --- Examples ---
+
+[[hook]]
+name = "Homelab status"
+enabled = false
+on = "ssh"
+group = "Homelab"
+type = "pveversion; uptime\n"
+tab_color = "green"
+
+[[hook]]
+name = "Long command failed"
+enabled = false
+on = "finished"
+exit = "error"
+min_seconds = 60
+# Interactive programs run long on purpose: do not report them
+except = '^(sudo\s+)?(ssh|htop|top|btop|nano|vim?|nvim|less|more|man|watch|tail\s+-f|journalctl\s+-f)\b'
+push = "pushover"
+message = "✗ {command} (error {exit} after {duration})"
+
+[[hook]]
+name = "Errors in the output"
+enabled = false
+on = "output"
+pattern = "error|permission denied|failed"
+highlight = true
+
+[[hook]]
+name = "Projects"
+enabled = false
+on = "cd"
+dir = "~/Projects/*"
+type = "git status -sb\n"
+
+[[hook]]
+name = "Careful on customer servers"
+enabled = false
+on = "before"
+group = "Customers"
+command = '(^|\s)(rm\s+-rf|reboot|shutdown|poweroff|dd\s|mkfs)'
+confirm = "Really run this on {host}?\n{line}"
+"##;
+
+const TEMPLATE_DE: &str = r##"# Damast-Hooks: "wenn X passiert, mach Y".
 # Änderungen wirken sofort. Alle Beispiele sind ausgeschaltet (enabled = false).
 #
 # Auslöser (on):
@@ -660,6 +766,7 @@ const TEMPLATE: &str = r##"# Damast-Hooks: "wenn X passiert, mach Y".
 #               (nur "ssh" und "cd", solange die Verbindung bzw. der Ordner besteht)
 #   confirm   = Rückfrage-Text (nur "before")
 #   cooldown  = Sekunden bis zur nächsten Auslösung (Standard bei "output": 10)
+#   enabled   = false schaltet einen Hook aus (Standard: an)
 #
 # Platzhalter in Texten: {command} {exit} {duration} {host} {group} {dir} {line}
 #
@@ -738,9 +845,11 @@ mod tests {
 
     #[test]
     fn template_parses() {
-        let file: HookFile = toml::from_str(TEMPLATE).expect("Vorlage ist gültig");
-        assert_eq!(file.hooks.len(), 5);
-        assert!(file.hooks.iter().all(|h| !h.enabled));
+        for template in [TEMPLATE_EN, TEMPLATE_DE] {
+            let file: HookFile = toml::from_str(template).expect("template is valid");
+            assert_eq!(file.hooks.len(), 5);
+            assert!(file.hooks.iter().all(|h| !h.enabled));
+        }
     }
 
     #[test]
@@ -781,7 +890,7 @@ mod tests {
         let quick = Context { exit: Some(1), duration: Some(Duration::from_secs(1)), ..Default::default() };
         assert!(hooks.matching(Trigger::Finished, &quick).is_empty());
         assert_eq!(done.fill("{exit}/{duration}"), "1/9 s");
-        // Ausnahme
+        // Exception
         let mut hooks = Hooks::empty();
         let file: HookFile =
             toml::from_str("[[hook]]\nname = \"f\"\non = \"finished\"\nmin_seconds = 1\nexcept = '^(ssh|htop)\\b'\n")

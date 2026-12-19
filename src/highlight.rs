@@ -1,8 +1,8 @@
-//! Einfärben der Eingabezeile beim Tippen.
+//! Coloring the input line while typing.
 //!
-//! Ein einfacher Lexer zerlegt die Eingabe in Befehl, Optionen, Texte,
-//! Operatoren, Variablen und Pfade. Ob ein Befehl existiert, wird gegen
-//! Shell-Befehle, Aliase/Funktionen der Shell und die Programme im PATH geprüft.
+//! A simple lexer splits the input into command, options, strings,
+//! operators, variables and paths. Whether a command exists is checked against
+//! shell builtins, the shell's aliases/functions and the programs in PATH.
 
 use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
@@ -19,11 +19,11 @@ pub enum Class {
     Operator,
     Variable,
     Comment,
-    /// Pfad, den es gibt (wird unterstrichen)
+    /// Path that exists (underlined)
     Path,
 }
 
-/// Eingebaute Befehle und Schlüsselwörter von bash/zsh.
+/// Builtin commands and keywords of bash/zsh.
 const BUILTINS: &[&str] = &[
     "alias",
     "bg",
@@ -117,13 +117,13 @@ const BUILTINS: &[&str] = &[
     "zmodload",
 ];
 
-/// Danach folgt wieder ein Befehl (z. B. "sudo apt").
+/// A command follows again (e.g. "sudo apt").
 const PREFIXES: &[&str] = &[
     "sudo", "doas", "time", "nohup", "exec", "env", "nice", "watch", "xargs", "command", "builtin", "then", "do",
     "else", "if", "while", "until", "!",
 ];
 
-/// Programme im PATH, zwischengespeichert pro PATH-Wert.
+/// Programs in PATH, cached per PATH value.
 static EXECUTABLES: Mutex<Option<(String, HashSet<String>)>> = Mutex::new(None);
 
 fn executables_contain(path_var: &str, name: &str) -> bool {
@@ -144,7 +144,7 @@ fn executables_contain(path_var: &str, name: &str) -> bool {
     cache.as_ref().is_some_and(|(_, names)| names.contains(name))
 }
 
-/// Leert den Zwischenspeicher (z. B. nachdem ein Programm installiert wurde).
+/// Clears the cache (e.g. after a program was installed).
 pub fn refresh_executables() {
     *EXECUTABLES.lock().unwrap() = None;
 }
@@ -178,7 +178,7 @@ impl Context<'_> {
     }
 
     fn path_exists(&self, word: &str) -> bool {
-        // Einzelne Zeichen (z. B. "x") nicht als Pfad werten, außer "~" und "."
+        // Do not treat single characters (e.g. "x") as a path, except "~" and "."
         let looks_like_path = word.contains('/') || word.starts_with('~') || word.starts_with('.');
         if !looks_like_path && word.chars().count() < 2 {
             return false;
@@ -187,7 +187,7 @@ impl Context<'_> {
     }
 }
 
-/// Einstufung für jedes Zeichen der Eingabe.
+/// Classification for every character of the input.
 pub fn classify(text: &[char], ctx: &Context) -> Vec<Class> {
     let mut classes = vec![Class::Plain; text.len()];
     let mut i = 0;
@@ -200,12 +200,12 @@ pub fn classify(text: &[char], ctx: &Context) -> Vec<Class> {
             i += 1;
             continue;
         }
-        // Kommentar bis zum Ende
+        // Comment until the end
         if c == '#' && (i == 0 || text[i - 1].is_whitespace()) {
             classes[i..].fill(Class::Comment);
             break;
         }
-        // Operatoren
+        // Operators
         if matches!(c, '|' | '&' | ';' | '<' | '>' | '(' | ')') {
             let start = i;
             while i < text.len() && matches!(text[i], '|' | '&' | ';' | '<' | '>' | '(' | ')') {
@@ -221,7 +221,7 @@ pub fn classify(text: &[char], ctx: &Context) -> Vec<Class> {
             continue;
         }
 
-        // Ein Wort (mit Anführungszeichen und Variablen darin)
+        // A word (with quotes and variables inside)
         let start = i;
         let mut word = String::new();
         while i < text.len() && !text[i].is_whitespace() && !matches!(text[i], '|' | '&' | ';' | '<' | '>' | '(' | ')')
@@ -285,7 +285,7 @@ pub fn classify(text: &[char], ctx: &Context) -> Vec<Class> {
             continue;
         }
         if expect_command {
-            // Zuweisung vor dem Befehl: VAR=wert befehl
+            // Assignment before the command: VAR=value command
             if let Some(eq) = word.find('=')
                 && eq > 0
                 && word[..eq].chars().all(|c| c.is_alphanumeric() || c == '_')

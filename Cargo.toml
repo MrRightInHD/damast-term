@@ -1,6 +1,6 @@
 [package]
 name = "damast-term"
-version = "0.10.2"
+version = "0.11.0"
 edition = "2024"
 description = "A terminal that combines the best of many terminals in one"
 repository = "https://github.com/MrRightInHD/damast-term"

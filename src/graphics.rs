@@ -1,9 +1,9 @@
-//! Bilder im Terminal: Kitty-Grafikprotokoll, Sixel und iTerm2-Inline-Bilder.
+//! Images in the terminal: Kitty graphics protocol, Sixel and iTerm2 inline images.
 //!
-//! Der Filter in `shell.rs` fängt die Bildsequenzen ab, bevor der Terminal-Parser sie
-//! sieht. Das Bild wandert hierher in den Speicher, ins Zeichenraster kommen dafür
-//! Leerzeichen mit einem unsichtbaren Link ("dmst-i-<bild>-<zeile>"). Diese Zellen
-//! scrollen mit dem Text, und das Widget zeichnet das Bild an ihrer Stelle.
+//! The filter in `shell.rs` intercepts the image sequences before the terminal parser
+//! sees them. The image goes into memory here, and the cell grid gets spaces with an
+//! invisible link ("dmst-i-<image>-<row>") instead. These cells scroll with the text,
+//! and the widget draws the image in their place.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -12,11 +12,11 @@ use std::time::{Duration, Instant};
 
 use iced::widget::image::Handle;
 
-/// Präfix der Platzhalter-Links
+/// Prefix of the placeholder links
 pub const IMAGE_LINK: &str = "dmst-i-";
-/// Größte Bildkante in Pixeln (Schutz vor riesigen Bildern)
+/// Largest image edge in pixels (protection against huge images)
 const MAX_DIMENSION: u32 = 10_000;
-/// Größte Datenmenge einer einzelnen Bildsequenz
+/// Largest amount of data of a single image sequence
 pub const MAX_SEQUENCE: usize = 128 * 1024 * 1024;
 
 pub struct Frame {
@@ -26,16 +26,16 @@ pub struct Frame {
 
 pub struct StoredImage {
     pub frames: Vec<Frame>,
-    /// Gesamtdauer einer Runde (Animation), 0 = Standbild
+    /// Total duration of one loop (animation), 0 = still image
     pub cycle: Duration,
-    /// Größe auf dem Bildschirm in logischen Pixeln
+    /// Size on screen in logical pixels
     pub display: (f32, f32),
     bytes: usize,
     created: Instant,
 }
 
 impl StoredImage {
-    /// Bild, das gerade gezeigt wird (bei Animationen abhängig von der Zeit).
+    /// Image shown right now (for animations depending on the time).
     pub fn current(&self) -> &Handle {
         if self.frames.len() <= 1 || self.cycle.is_zero() {
             return &self.frames[0].handle;
@@ -55,7 +55,7 @@ impl StoredImage {
     }
 }
 
-/// Dekodiertes Bild vor dem Ablegen im Speicher.
+/// Decoded image before it is stored.
 pub struct Decoded {
     pub frames: Vec<(image::RgbaImage, Duration)>,
 }
@@ -70,7 +70,7 @@ impl Decoded {
     }
 }
 
-/// Gewünschte Größe in Zellen oder Pixeln (aus dem Protokoll).
+/// Requested size in cells or pixels (from the protocol).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Sizing {
     pub columns: Option<f32>,
@@ -79,11 +79,11 @@ pub struct Sizing {
     pub height_px: Option<f32>,
     pub width_percent: Option<f32>,
     pub height_percent: Option<f32>,
-    /// Seitenverhältnis beibehalten, wenn nur eine Seite vorgegeben ist
+    /// Keep the aspect ratio if only one side is given
     pub keep_aspect: bool,
 }
 
-/// Wo und wie groß ein Bild ins Raster kommt.
+/// Where and how large an image goes into the grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Placement {
     pub id: u32,
@@ -94,12 +94,12 @@ pub struct Placement {
 #[derive(Default)]
 pub struct ImageStore {
     pub images: HashMap<u32, StoredImage>,
-    /// Kitty-Bildnummer -> eigene Nummer
+    /// Kitty image number -> own number
     kitty: HashMap<u32, u32>,
     next: u32,
     bytes: usize,
     limit: usize,
-    /// Zellgröße und Breite des Terminals (setzt das Terminal bei jeder Größenänderung)
+    /// Cell size and width of the terminal (set by the terminal on every resize)
     pub cell: (f32, f32),
     pub columns: usize,
     pub lines: usize,
@@ -121,14 +121,14 @@ impl ImageStore {
         self.images.values().any(StoredImage::is_animated)
     }
 
-    /// Legt ein Bild ab und berechnet seine Größe in Zellen.
+    /// Stores an image and calculates its size in cells.
     pub fn store(&mut self, decoded: Decoded, sizing: Sizing, kitty_id: Option<u32>) -> Placement {
         let (w, h) = decoded.size();
         let (cw, ch) = self.cell;
         let max_width = self.columns as f32 * cw;
         let max_height = self.lines as f32 * ch;
         let (mut dw, mut dh) = target_size(w as f32, h as f32, sizing, (cw, ch), (max_width, max_height));
-        // Nie breiter als das Terminal (sonst würde der Platzhalter umbrechen)
+        // Never wider than the terminal (otherwise the placeholder would wrap)
         if dw > max_width && dw > 0.0 {
             dh *= max_width / dw;
             dw = max_width;
@@ -160,7 +160,7 @@ impl ImageStore {
         Placement { id, columns, rows }
     }
 
-    /// Ein schon übertragenes Kitty-Bild noch einmal anzeigen.
+    /// Show an already transmitted Kitty image again.
     pub fn place_kitty(&mut self, kitty_id: u32, sizing: Sizing) -> Option<Placement> {
         let id = *self.kitty.get(&kitty_id)?;
         let image = self.images.get(&id)?;
@@ -174,7 +174,7 @@ impl ImageStore {
                 rows: ((h / ch).ceil() as usize).max(1),
             });
         }
-        // Andere Größe: eigener Eintrag mit denselben Bilddaten
+        // Different size: own entry with the same image data
         let frames = image.frames.iter().map(|f| Frame { handle: f.handle.clone(), delay: f.delay }).collect();
         let cycle = image.cycle;
         self.next = self.next.wrapping_add(1).max(1);
@@ -209,8 +209,8 @@ impl ImageStore {
         }
     }
 
-    /// Entfernt Bilder, die nicht mehr im Raster stehen (Kitty-Bilder bleiben,
-    /// die können später noch einmal platziert werden).
+    /// Removes images that are no longer in the grid (Kitty images stay,
+    /// they can be placed again later).
     pub fn retain_visible(&mut self, alive: &std::collections::HashSet<u32>) {
         let kitty: std::collections::HashSet<u32> = self.kitty.values().copied().collect();
         let dead: Vec<u32> =
@@ -220,7 +220,7 @@ impl ImageStore {
         }
     }
 
-    /// Älteste Bilder fallen heraus, wenn die Obergrenze überschritten ist.
+    /// The oldest images are dropped when the limit is exceeded.
     fn evict(&mut self) {
         while self.bytes > self.limit && self.images.len() > 1 {
             let Some(oldest) = self.images.iter().min_by_key(|(_, i)| i.created).map(|(id, _)| *id) else { break };
@@ -230,7 +230,7 @@ impl ImageStore {
     }
 }
 
-/// Anzeigegröße in Pixeln aus Originalgröße und Vorgaben.
+/// Display size in pixels from the original size and the requested size.
 fn target_size(w: f32, h: f32, sizing: Sizing, cell: (f32, f32), max: (f32, f32)) -> (f32, f32) {
     let width =
         sizing.width_px.or(sizing.columns.map(|c| c * cell.0)).or(sizing.width_percent.map(|p| max.0 * p / 100.0));
@@ -238,7 +238,7 @@ fn target_size(w: f32, h: f32, sizing: Sizing, cell: (f32, f32), max: (f32, f32)
         sizing.height_px.or(sizing.rows.map(|r| r * cell.1)).or(sizing.height_percent.map(|p| max.1 * p / 100.0));
     match (width, height) {
         (Some(dw), Some(dh)) if sizing.keep_aspect && w > 0.0 && h > 0.0 => {
-            // In die vorgegebene Fläche einpassen
+            // Fit into the given area
             let scale = (dw / w).min(dh / h);
             (w * scale, h * scale)
         }
@@ -249,11 +249,11 @@ fn target_size(w: f32, h: f32, sizing: Sizing, cell: (f32, f32), max: (f32, f32)
     }
 }
 
-// --- Dekodieren --------------------------------------------------------------------
+// --- Decoding ----------------------------------------------------------------------
 
-/// PNG, JPEG, GIF (mit Animation), WebP oder BMP.
+/// PNG, JPEG, GIF (with animation), WebP or BMP.
 pub fn decode_file_bytes(bytes: &[u8]) -> Result<Decoded, String> {
-    let format = image::guess_format(bytes).map_err(|_| "unbekanntes Bildformat".to_string())?;
+    let format = image::guess_format(bytes).map_err(|_| "unknown image format".to_string())?;
     if format == image::ImageFormat::Gif {
         use image::AnimationDecoder;
         let decoder =
@@ -262,13 +262,13 @@ pub fn decode_file_bytes(bytes: &[u8]) -> Result<Decoded, String> {
         for frame in decoder.into_frames().take(1000) {
             let frame = frame.map_err(|e| format!("GIF: {e}"))?;
             let (num, den) = frame.delay().numer_denom_ms();
-            // Browser behandeln sehr kurze Verzögerungen als 100 ms
+            // Browsers treat very short delays as 100 ms
             let ms = num.checked_div(den).unwrap_or(100);
             let delay = Duration::from_millis(if ms < 20 { 100 } else { ms as u64 });
             frames.push((frame.into_buffer(), delay));
         }
         if frames.is_empty() {
-            return Err("GIF ohne Bilder".into());
+            return Err("GIF without frames".into());
         }
         check_size(frames[0].0.dimensions())?;
         if frames.len() == 1 {
@@ -277,19 +277,19 @@ pub fn decode_file_bytes(bytes: &[u8]) -> Result<Decoded, String> {
         return Ok(Decoded { frames });
     }
     let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
-    let image = reader.decode().map_err(|e| format!("Bild: {e}"))?;
+    let image = reader.decode().map_err(|e| format!("image: {e}"))?;
     check_size((image.width(), image.height()))?;
     Ok(Decoded::single(image.into_rgba8()))
 }
 
 fn check_size((w, h): (u32, u32)) -> Result<(), String> {
     if w == 0 || h == 0 || w > MAX_DIMENSION || h > MAX_DIMENSION {
-        return Err(format!("Bildgröße {w}x{h} nicht unterstützt"));
+        return Err(format!("image size {w}x{h} not supported"));
     }
     Ok(())
 }
 
-/// Rohdaten RGB (24) oder RGBA (32).
+/// Raw RGB (24) or RGBA (32) data.
 fn decode_raw(data: &[u8], format: u32, w: u32, h: u32) -> Result<Decoded, String> {
     check_size((w, h))?;
     let pixels = (w * h) as usize;
@@ -304,12 +304,12 @@ fn decode_raw(data: &[u8], format: u32, w: u32, h: u32) -> Result<Decoded, Strin
         }
         _ => None,
     };
-    image.map(Decoded::single).ok_or_else(|| "Rohdaten passen nicht zur Bildgröße".into())
+    image.map(Decoded::single).ok_or_else(|| "raw data does not match the image size".into())
 }
 
-// --- Kitty-Grafikprotokoll -----------------------------------------------------------
+// --- Kitty graphics protocol -------------------------------------------------------
 
-/// Schlüssel einer Kitty-Steuersequenz ("a=T,f=100,i=3").
+/// Keys of a Kitty control sequence ("a=T,f=100,i=3").
 #[derive(Debug, Clone, Default)]
 pub struct KittyCommand {
     keys: HashMap<char, String>,
@@ -357,7 +357,7 @@ impl KittyCommand {
         self.num('q').unwrap_or(0)
     }
 
-    /// Cursor nach dem Bild nicht bewegen (C=1)
+    /// Do not move the cursor after the image (C=1)
     pub fn keep_cursor(&self) -> bool {
         self.num('C') == Some(1)
     }
@@ -375,7 +375,7 @@ impl KittyCommand {
         }
     }
 
-    /// Antwort an das Programm, falls gewünscht. `None` = keine Antwort.
+    /// Reply to the program, if requested. `None` = no reply.
     pub fn reply(&self, result: &Result<(), String>) -> Option<Vec<u8>> {
         let id = self.id();
         let quiet = self.quiet();
@@ -394,7 +394,7 @@ impl KittyCommand {
         Some(format!("\x1b_G{head};{message}\x1b\\").into_bytes())
     }
 
-    /// Dekodiert die Nutzdaten (schon base64-dekodiert) nach Format und Übertragungsart.
+    /// Decodes the payload (already base64-decoded) by format and transmission medium.
     pub fn decode(&self, payload: &[u8]) -> Result<Decoded, String> {
         let medium = self.char('t', 'd');
         let mut data = match medium {
@@ -402,13 +402,13 @@ impl KittyCommand {
             'f' | 't' => {
                 let path = String::from_utf8(payload.to_vec()).map_err(|_| "EINVAL:Pfad".to_string())?;
                 let data = read_image_file(&path)?;
-                // Temporäre Dateien löscht das Terminal (so will es das Protokoll)
+                // The terminal deletes temporary files (that is what the protocol wants)
                 if medium == 't' && path.contains("tty-graphics-protocol") {
                     let _ = std::fs::remove_file(&path);
                 }
                 data
             }
-            _ => return Err("EINVAL:Übertragungsart nicht unterstützt".into()),
+            _ => return Err("EINVAL:transmission medium not supported".into()),
         };
         if self.char('o', ' ') == 'z' {
             let mut inflated = Vec::new();
@@ -421,18 +421,18 @@ impl KittyCommand {
         match self.num('f').unwrap_or(32) {
             100 => decode_file_bytes(&data),
             format @ (24 | 32) => {
-                let w = self.num('s').ok_or("EINVAL:Breite fehlt")?;
-                let h = self.num('v').ok_or("EINVAL:Höhe fehlt")?;
+                let w = self.num('s').ok_or("EINVAL:width missing")?;
+                let h = self.num('v').ok_or("EINVAL:height missing")?;
                 decode_raw(&data, format, w, h)
             }
-            _ => Err("EINVAL:Format nicht unterstützt".into()),
+            _ => Err("EINVAL:format not supported".into()),
         }
     }
 
-    /// Unterstützte Teile prüfen, bevor etwas dekodiert wird.
+    /// Check the supported parts before decoding anything.
     pub fn unsupported(&self) -> Option<String> {
         if self.num('U') == Some(1) {
-            return Some("EINVAL:Unicode-Platzhalter nicht unterstützt".into());
+            return Some("EINVAL:unicode placeholders not supported".into());
         }
         if self.int('z').is_some_and(|z| z < -1_073_741_824) {
             return Some("EINVAL:z".into());
@@ -441,21 +441,21 @@ impl KittyCommand {
     }
 }
 
-/// Liest eine Bilddatei für Kitty (t=f/t). Nur normale Dateien, keine Systempfade.
+/// Reads an image file for Kitty (t=f/t). Only regular files, no system paths.
 fn read_image_file(path: &str) -> Result<Vec<u8>, String> {
     if ["/proc/", "/sys/", "/dev/"].iter().any(|p| path.starts_with(p)) {
-        return Err("EPERM:Pfad nicht erlaubt".into());
+        return Err("EPERM:path not allowed".into());
     }
-    let meta = std::fs::metadata(path).map_err(|_| "ENOENT:Datei nicht gefunden".to_string())?;
+    let meta = std::fs::metadata(path).map_err(|_| "ENOENT:file not found".to_string())?;
     if !meta.is_file() || meta.len() as usize > MAX_SEQUENCE {
-        return Err("EINVAL:keine normale Datei".into());
+        return Err("EINVAL:not a regular file".into());
     }
-    std::fs::read(path).map_err(|_| "ENOENT:Datei nicht lesbar".into())
+    std::fs::read(path).map_err(|_| "ENOENT:file not readable".into())
 }
 
 // --- iTerm2 (OSC 1337) ---------------------------------------------------------------
 
-/// Kopf einer iTerm2-Datei: "File=name=...;size=...;inline=1;width=auto".
+/// Header of an iTerm2 file: "File=name=...;size=...;inline=1;width=auto".
 pub struct ItermHeader {
     pub inline: bool,
     pub sizing: Sizing,
@@ -497,9 +497,9 @@ fn parse_iterm_dimension(value: &str) -> (Option<f32>, Option<f32>, Option<f32>)
 
 // --- Sixel -----------------------------------------------------------------------------
 
-/// Dekodiert Sixel-Daten (alles nach dem "q" bis vor das Ende der Sequenz).
+/// Decodes sixel data (everything after the "q" up to the end of the sequence).
 pub fn decode_sixel(params: &str, data: &[u8]) -> Result<Decoded, String> {
-    // P2 = 1: nicht gesetzte Pixel bleiben durchsichtig
+    // P2 = 1: pixels that are not set stay transparent
     let transparent = params.split(';').nth(1).is_some_and(|p| p == "1");
     let mut palette: Vec<[u8; 4]> = default_sixel_palette();
     palette.resize(256, [0, 0, 0, 255]);
@@ -510,10 +510,10 @@ pub fn decode_sixel(params: &str, data: &[u8]) -> Result<Decoded, String> {
     let mut stride = 0usize;
     let background = if transparent { [0, 0, 0, 0] } else { [0, 0, 0, 255] };
 
-    // Fläche bei Bedarf vergrößern
+    // Grow the area if needed
     let ensure = |pixels: &mut Vec<[u8; 4]>, stride: &mut usize, w: usize, h: usize| -> Result<(), String> {
         if w > MAX_DIMENSION as usize || h > MAX_DIMENSION as usize {
-            return Err("Sixel-Bild zu groß".into());
+            return Err("sixel image too large".into());
         }
         let rows = pixels.len().checked_div(*stride).unwrap_or(0);
         if w > *stride || h > rows {
@@ -542,7 +542,7 @@ pub fn decode_sixel(params: &str, data: &[u8]) -> Result<Decoded, String> {
         let c = data[i];
         match c {
             b'"' => {
-                // Rasterangaben: Pan;Pad;Ph;Pv (Größe als Hinweis)
+                // Raster attributes: Pan;Pad;Ph;Pv (size as a hint)
                 i += 1;
                 let mut values = Vec::new();
                 loop {
@@ -616,7 +616,7 @@ pub fn decode_sixel(params: &str, data: &[u8]) -> Result<Decoded, String> {
                 x += 1;
                 width = width.max(x);
                 if bits != 0 {
-                    // Höchstes gesetztes Bit bestimmt die tatsächliche Höhe
+                    // The highest set bit determines the actual height
                     height = height.max(y + (8 - bits.leading_zeros() as usize));
                 }
                 i += 1;
@@ -625,7 +625,7 @@ pub fn decode_sixel(params: &str, data: &[u8]) -> Result<Decoded, String> {
         }
     }
     if width == 0 || height == 0 {
-        return Err("leeres Sixel-Bild".into());
+        return Err("empty sixel image".into());
     }
     let mut rgba = Vec::with_capacity(width * height * 4);
     for row in 0..height {
@@ -636,7 +636,7 @@ pub fn decode_sixel(params: &str, data: &[u8]) -> Result<Decoded, String> {
     }
     image::RgbaImage::from_raw(width as u32, height as u32, rgba)
         .map(Decoded::single)
-        .ok_or_else(|| "Sixel-Bild ungültig".into())
+        .ok_or_else(|| "invalid sixel image".into())
 }
 
 fn paint(pixels: &mut [[u8; 4]], stride: usize, x: usize, y: usize, bits: u8, color: [u8; 4]) {
@@ -649,7 +649,7 @@ fn paint(pixels: &mut [[u8; 4]], stride: usize, x: usize, y: usize, bits: u8, co
     }
 }
 
-/// Sixel-HLS (Farbton 0-360 mit Blau bei 0, Helligkeit und Sättigung 0-100) nach RGB.
+/// Sixel HLS (hue 0-360 with blue at 0, lightness and saturation 0-100) to RGB.
 fn hls_to_rgb(h: usize, l: usize, s: usize) -> [u8; 3] {
     let h = ((h + 240) % 360) as f32 / 360.0;
     let l = l.min(100) as f32 / 100.0;
@@ -681,7 +681,7 @@ fn hls_to_rgb(h: usize, l: usize, s: usize) -> [u8; 3] {
     [channel(h + 1.0 / 3.0), channel(h), channel(h - 1.0 / 3.0)]
 }
 
-/// Startfarben wie beim VT340.
+/// Start colors as on the VT340.
 fn default_sixel_palette() -> Vec<[u8; 4]> {
     let pct = |r: u32, g: u32, b: u32| [(r * 255 / 100) as u8, (g * 255 / 100) as u8, (b * 255 / 100) as u8, 255];
     vec![
@@ -704,24 +704,24 @@ fn default_sixel_palette() -> Vec<[u8; 4]> {
     ]
 }
 
-/// Platzhalter ins Raster: pro Bildzeile Leerzeichen mit Link, danach Cursor wie vom
-/// Protokoll verlangt. `output_link`: Ausgabe-Markierung eines Befehls, die danach
-/// wieder geöffnet werden muss.
-/// Wo der Cursor nach einem Bild steht.
+/// Placeholders into the grid: spaces with a link per image row, then the cursor as the
+/// protocol requires. `output_link`: a command's output mark that has to be
+/// opened again afterwards.
+/// Where the cursor ends up after an image.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum CursorAfter {
-    /// Rechts neben der letzten Bildzeile (Kitty, iTerm2)
+    /// Right of the last image row (Kitty, iTerm2)
     Right,
-    /// Am Anfang der Zeile unter dem Bild (Sixel, wie xterm und foot)
+    /// At the start of the line below the image (Sixel, like xterm and foot)
     Below,
-    /// Wo er vorher war (Kitty mit C=1)
+    /// Where it was before (Kitty with C=1)
     Stay,
 }
 
 pub fn placeholder(placement: Placement, cursor: CursorAfter, output_link: Option<&str>) -> String {
     let Placement { id, columns, rows } = placement;
     let mut out = String::new();
-    // Automatischen Umbruch kurz aus: das Bild darf nie in die nächste Zeile laufen
+    // Switch auto-wrap off briefly: the image must never run into the next line
     out.push_str("\x1b[?7l");
     for row in 0..rows {
         out.push_str(&format!("\x1b]8;id={IMAGE_LINK}{id}-{row};damast:i\x1b\\"));
@@ -731,7 +731,7 @@ pub fn placeholder(placement: Placement, cursor: CursorAfter, output_link: Optio
             out.push_str(link);
         }
         if row + 1 < rows {
-            // Eine Zeile tiefer (scrollt bei Bedarf), zurück an den Anfang des Bildes
+            // One line down (scrolls if needed), back to the start of the image
             out.push_str(&format!("\n\x1b[{columns}D"));
         }
     }
@@ -749,7 +749,7 @@ pub fn placeholder(placement: Placement, cursor: CursorAfter, output_link: Optio
     out
 }
 
-/// Bildnummer und Zeile aus einem Platzhalter-Link.
+/// Image number and row from a placeholder link.
 pub fn parse_link(id: &str) -> Option<(u32, usize)> {
     let rest = id.strip_prefix(IMAGE_LINK)?;
     let (image, row) = rest.split_once('-')?;
@@ -776,12 +776,12 @@ mod tests {
 
     #[test]
     fn sixel_red_square() {
-        // 6x6 rotes Quadrat: Farbe 1 = rot, sechsmal "~" (alle 6 Bits)
+        // 6x6 red square: color 1 = red, six times "~" (all 6 bits)
         let image = decode_sixel("0;1;0", b"#1;2;100;0;0#1~~~~~~").unwrap();
         let (frame, _) = &image.frames[0];
         assert_eq!(frame.dimensions(), (6, 6));
         assert_eq!(frame.get_pixel(3, 3).0, [255, 0, 0, 255]);
-        // Wiederholung und zweites Band
+        // Repeat and second band
         let image = decode_sixel("", b"#2!4~-!4~").unwrap();
         assert_eq!(image.size(), (4, 12));
     }
@@ -803,7 +803,7 @@ mod tests {
         let image = image::RgbaImage::new(105, 41);
         let p = store.store(Decoded::single(image), Sizing::default(), Some(5));
         assert_eq!((p.columns, p.rows), (11, 3));
-        // Zu breit: auf Terminalbreite verkleinert
+        // Too wide: scaled down to the terminal width
         let wide = image::RgbaImage::new(2000, 100);
         let p = store.store(Decoded::single(wide), Sizing::default(), None);
         assert_eq!(p.columns, 80);

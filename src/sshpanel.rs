@@ -1,5 +1,5 @@
-//! SSH-Fenster (Strg+Shift+H): Liste der Hosts mit Suche, Favoriten und Gruppen,
-//! dazu ein Formular zum Anlegen und Bearbeiten.
+//! SSH window (Ctrl+Shift+H): list of hosts with search, favorites and groups,
+//! plus a form to create and edit hosts.
 
 use iced::widget::{Space, button, column, container, mouse_area, pick_list, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, mouse};
@@ -15,7 +15,14 @@ pub const FORM_FIRST: &str = "ssh-form-alias";
 pub const ROW_HEIGHT: f32 = 40.0;
 const HEADER_HEIGHT: f32 = 26.0;
 const LIST_HEIGHT: f32 = 380.0;
-const NO_KEY: &str = "Keiner (Standard von ssh)";
+/// Entry "no key" in the key list
+pub fn no_key_label() -> &'static str {
+    tr!("None (ssh default)", "Keiner (Standard von ssh)")
+}
+
+fn favorites_label() -> &'static str {
+    tr!("★ Favorites", "★ Favoriten")
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Field {
@@ -28,9 +35,9 @@ pub enum Field {
 
 #[derive(Debug, Clone, Default)]
 pub struct Form {
-    /// Name des bearbeiteten Hosts (None = neuer Host)
+    /// Name of the edited host (None = new host)
     pub original: Option<String>,
-    /// Verbindungsdaten dürfen geändert werden (nicht bei Hosts aus der eigenen ~/.ssh/config)
+    /// Connection details may be changed (not for hosts from your own ~/.ssh/config)
     pub editable: bool,
     pub alias: String,
     pub hostname: String,
@@ -48,7 +55,7 @@ pub struct Panel {
     pub hosts: Vec<Host>,
     pub keys: Vec<Key>,
     pub form: Option<Form>,
-    /// Eintrag unter der Maus (nur Markierung)
+    /// Entry under the mouse (highlight only)
     pub hovered: Option<usize>,
 }
 
@@ -69,8 +76,8 @@ impl Panel {
         }
     }
 
-    /// Hosts in Anzeigereihenfolge: Favoriten, dann Gruppen (alphabetisch), dann ohne Gruppe.
-    /// Innerhalb: zuletzt benutzt zuerst, dann nach Name.
+    /// Hosts in display order: favorites, then groups (alphabetical), then without a group.
+    /// Within each: last used first, then by name.
     pub fn ordered<'a>(&'a self, meta: &Meta) -> Vec<(Option<String>, &'a Host)> {
         let filter = self.filter.trim().to_lowercase();
         let default = HostMeta::default();
@@ -80,7 +87,7 @@ impl Panel {
             .iter()
             .map(|h| {
                 let m = meta_of(h);
-                let section = if m.favorite { Some("★ Favoriten".to_string()) } else { m.group.clone() };
+                let section = if m.favorite { Some(favorites_label().to_string()) } else { m.group.clone() };
                 (section, h, m)
             })
             .filter(|(section, h, _)| {
@@ -92,7 +99,7 @@ impl Panel {
             .collect();
         list.sort_by(|(sa, ha, ma), (sb, hb, mb)| {
             let rank = |s: &Option<String>| match s.as_deref() {
-                Some("★ Favoriten") => (0, String::new()),
+                Some(f) if f == favorites_label() => (0, String::new()),
                 Some(g) => (1, g.to_lowercase()),
                 None => (2, String::new()),
             };
@@ -108,7 +115,7 @@ impl Panel {
         self.ordered(meta).get(self.selected).map(|(_, h)| *h)
     }
 
-    /// Scroll-Position, damit der ausgewählte Eintrag sichtbar bleibt.
+    /// Scroll position so that the selected entry stays visible.
     pub fn scroll_offset(&self, meta: &Meta) -> f32 {
         let ordered = self.ordered(meta);
         let mut y = 0.0;
@@ -149,24 +156,28 @@ impl Panel {
 }
 
 impl Form {
-    /// Prüft die Eingaben und liefert den Host.
+    /// Checks the input and returns the host.
     pub fn validate(&self, existing: &[Host]) -> Result<Host, String> {
         let alias = self.alias.trim();
         if alias.is_empty() {
-            return Err("Bitte einen Namen eingeben".into());
+            return Err(tr!("Please enter a name", "Bitte einen Namen eingeben").into());
         }
         if alias.contains(char::is_whitespace) || alias.contains(['*', '?', '!', '#']) {
-            return Err("Der Name darf keine Leerzeichen und keine Zeichen * ? ! # enthalten".into());
+            return Err(tr!(
+                "The name must not contain spaces or the characters * ? ! #",
+                "Der Name darf keine Leerzeichen und keine Zeichen * ? ! # enthalten"
+            )
+            .into());
         }
         if self.original.as_deref() != Some(alias) && existing.iter().any(|h| h.alias == alias) {
-            return Err(format!("Einen Host \"{alias}\" gibt es schon"));
+            return Err(trf!("A host \"{alias}\" already exists", "Einen Host \"{alias}\" gibt es schon"));
         }
         if self.editable && self.hostname.trim().is_empty() {
-            return Err("Bitte die Adresse (IP oder Hostname) eingeben".into());
+            return Err(tr!("Please enter the address (IP or hostname)", "Bitte die Adresse (IP oder Hostname) eingeben").into());
         }
         let port = match self.port.trim() {
             "" => None,
-            p => Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or("Der Port muss eine Zahl von 1 bis 65535 sein")?),
+            p => Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or(tr!("The port must be a number from 1 to 65535", "Der Port muss eine Zahl von 1 bis 65535 sein"))?),
         };
         let filled = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
         Ok(Host {
@@ -180,7 +191,7 @@ impl Form {
     }
 }
 
-/// Farbe eines Hosts aus dem Theme (passt sich jedem Theme an).
+/// Color of a host from the theme (adapts to every theme).
 pub fn color_of(name: Option<&str>, theme: &Theme) -> Option<Color> {
     let rgb = match name? {
         "red" => theme.ansi[1],
@@ -206,8 +217,8 @@ pub fn panel_style(ui: &Theme) -> impl Fn(&iced::Theme) -> container::Style {
 }
 
 pub fn overlay<'a>(content: Element<'a, Message>, on_outside: Message) -> Element<'a, Message> {
-    // Klick neben das Fenster schließt, Klicks im Fenster nicht
-    // Normaler Zeiger im Fenster, sonst schlägt der Text-Zeiger des Terminals darunter durch
+    // A click next to the window closes it, clicks inside the window do not
+    // Normal pointer in the window, otherwise the terminal's text pointer shows through
     let content = mouse_area(content).on_press(Message::Noop).interaction(mouse::Interaction::Idle);
     mouse_area(
         container(content)
@@ -261,15 +272,18 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     let accent = to_iced(ui.accent);
 
     let header = column![
-        text("SSH-Verbindungen").font(FONT).size(15).color(fg),
-        text("Enter: neuer Tab · Strg+Enter: daneben · Strg+N: neu · Strg+E: bearbeiten · Esc")
+        text(tr!("SSH connections", "SSH-Verbindungen")).font(FONT).size(15).color(fg),
+        text(tr!(
+            "Enter: new tab · Ctrl+Enter: side by side · Ctrl+N: new · Ctrl+E: edit · Esc",
+            "Enter: neuer Tab · Strg+Enter: daneben · Strg+N: neu · Strg+E: bearbeiten · Esc"
+        ))
             .font(FONT)
             .size(11)
             .color(muted),
     ]
     .spacing(4);
 
-    let search = text_input("Suchen …", &panel.filter)
+    let search = text_input(tr!("Search …", "Suchen …"), &panel.filter)
         .id(SEARCH_INPUT)
         .on_input(Message::SshFilter)
         .font(FONT)
@@ -282,7 +296,7 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     for (index, (section, host)) in ordered.iter().enumerate() {
         if last_section != Some(section) {
             last_section = Some(section);
-            rows.push(Row::Header(section.clone().unwrap_or_else(|| "Ohne Gruppe".to_string())));
+            rows.push(Row::Header(section.clone().unwrap_or_else(|| tr!("No group", "Ohne Gruppe").to_string())));
         }
         rows.push(Row::Host(index, host));
     }
@@ -362,18 +376,21 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     }
     if ordered.is_empty() {
         let message = if panel.hosts.is_empty() {
-            "Noch keine Hosts. Mit \"Neuer Host\" anlegen oder in ~/.ssh/config eintragen."
+            tr!(
+                "No hosts yet. Add one with \"New host\" or in ~/.ssh/config.",
+                "Noch keine Hosts. Mit \"Neuer Host\" anlegen oder in ~/.ssh/config eintragen."
+            )
         } else {
-            "Kein Host gefunden"
+            tr!("No host found", "Kein Host gefunden")
         };
         list = list.push(container(text(message).font(FONT).size(13).color(muted)).padding(10));
     }
 
     let buttons = row![
-        small_button("+ Neuer Host", Message::SshNew, ui, false),
-        small_button("Bearbeiten", Message::SshEdit, ui, false),
+        small_button(tr!("+ New host", "+ Neuer Host"), Message::SshNew, ui, false),
+        small_button(tr!("Edit", "Bearbeiten"), Message::SshEdit, ui, false),
         Space::new().width(Length::Fill),
-        small_button("Verbinden", Message::SshConnect { split: false }, ui, true),
+        small_button(tr!("Connect", "Verbinden"), Message::SshConnect { split: false }, ui, true),
     ]
     .spacing(8);
 
@@ -406,12 +423,15 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         input
     };
 
-    let title = if form.original.is_some() { "Host bearbeiten" } else { "Neuer Host" };
+    let title = if form.original.is_some() { tr!("Edit host", "Host bearbeiten") } else { tr!("New host", "Neuer Host") };
     let mut content = column![text(title).font(FONT).size(15).color(fg)].spacing(10);
     if !form.editable {
         content = content.push(
             text(
-                "Steht in deiner ~/.ssh/config. Verbindungsdaten bitte dort ändern, Gruppe und Farbe gelten trotzdem.",
+                tr!(
+                    "Defined in your ~/.ssh/config. Change the connection details there; group and color still apply.",
+                    "Steht in deiner ~/.ssh/config. Verbindungsdaten bitte dort ändern, Gruppe und Farbe gelten trotzdem."
+                ),
             )
             .font(FONT)
             .size(11)
@@ -420,14 +440,14 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
     }
 
     content = content.push(labeled(
-        "Name (so heißt der Host bei ssh, z. B. pve01)",
+        tr!("Name (what ssh calls the host, e.g. pve01)", "Name (so heißt der Host bei ssh, z. B. pve01)"),
         input(Some(FORM_FIRST), "pve01", &form.alias, Field::Alias, form.editable).into(),
         muted,
     ));
     content = content.push(
         row![
             container(labeled(
-                "Adresse (IP oder Hostname)",
+                tr!("Address (IP or hostname)", "Adresse (IP oder Hostname)"),
                 input(None, "192.168.1.10", &form.hostname, Field::HostName, form.editable).into(),
                 muted
             ))
@@ -438,10 +458,10 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         .spacing(10),
     );
     content =
-        content.push(labeled("Benutzer", input(None, "root", &form.user, Field::User, form.editable).into(), muted));
+        content.push(labeled(tr!("User", "Benutzer"), input(None, "root", &form.user, Field::User, form.editable).into(), muted));
 
-    // Schlüssel: Auswahl aus ~/.ssh (nur der Pfad wird gespeichert)
-    let mut options: Vec<String> = vec![NO_KEY.to_string()];
+    // Key: choose from ~/.ssh (only the path is stored)
+    let mut options: Vec<String> = vec![no_key_label().to_string()];
     options.extend(keys.iter().map(|k| if k.putty { format!("{} (PuTTY)", k.path) } else { k.path.clone() }));
     let current = match &form.identity {
         Some(path) => keys
@@ -449,18 +469,19 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
             .find(|k| &k.path == path)
             .map(|k| if k.putty { format!("{} (PuTTY)", k.path) } else { k.path.clone() })
             .unwrap_or_else(|| path.clone()),
-        None => NO_KEY.to_string(),
+        None => no_key_label().to_string(),
     };
     let key_field: Element<'a, Message> = if form.editable {
         pick_list(options, Some(current.clone()), Message::SshKey).font(FONT).text_size(13).width(Length::Fill).into()
     } else {
         text(current.clone()).font(FONT).size(13).color(fg).into()
     };
-    content = content.push(labeled("Schlüssel", key_field, muted));
+    content = content.push(labeled(tr!("Key", "Schlüssel"), key_field, muted));
     if let Some(key) = keys.iter().find(|k| Some(&k.path) == form.identity.as_ref() && k.putty) {
         let target = key.path.trim_end_matches(".ppk");
         content = content.push(
-            text(format!(
+            text(trf!(
+                "ssh cannot use PuTTY keys directly. Convert it once:\nputtygen {} -O private-openssh -o {target}\nand then select {target}.",
                 "PuTTY-Schlüssel kann ssh nicht direkt nutzen. Einmal umwandeln:\nputtygen {} -O private-openssh -o {target}\nund danach {target} auswählen.",
                 key.path
             ))
@@ -471,12 +492,12 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
     }
 
     content = content.push(labeled(
-        "Gruppe (z. B. Homelab, Kunden)",
+        tr!("Group (e.g. Homelab, Customers)", "Gruppe (z. B. Homelab, Kunden)"),
         input(None, "Homelab", &form.group, Field::Group, true).into(),
         muted,
     ));
 
-    // Farbe
+    // Color
     let mut colors = row![].spacing(8).align_y(Alignment::Center);
     let none_selected = form.color.is_none();
     colors = colors.push(
@@ -495,7 +516,7 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         .on_press(Message::SshColor(None))
         .interaction(mouse::Interaction::Pointer),
     );
-    for (name, _label) in ssh::COLORS {
+    for name in ssh::COLORS {
         let color = color_of(Some(name), ui).unwrap_or(fg);
         let selected = form.color.as_deref() == Some(*name);
         colors = colors.push(
@@ -512,7 +533,11 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
             .interaction(mouse::Interaction::Pointer),
         );
     }
-    content = content.push(labeled("Farbe (Tab und Rahmen, z. B. Rot für wichtige Server)", colors.into(), muted));
+    content = content.push(labeled(
+        tr!("Color (tab and frame, e.g. red for important servers)", "Farbe (Tab und Rahmen, z. B. Rot für wichtige Server)"),
+        colors.into(),
+        muted,
+    ));
 
     if let Some(error) = &form.error {
         content = content.push(text(error.clone()).font(FONT).size(12).color(to_iced(ui.ansi[1])));
@@ -520,15 +545,15 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
 
     let mut buttons = row![].spacing(8);
     if form.original.is_some() && form.editable {
-        buttons = buttons.push(small_button("Löschen", Message::SshDelete, ui, false));
+        buttons = buttons.push(small_button(tr!("Delete", "Löschen"), Message::SshDelete, ui, false));
     }
     buttons = buttons
         .push(Space::new().width(Length::Fill))
-        .push(small_button("Abbrechen", Message::SshCancelForm, ui, false))
-        .push(small_button("Speichern", Message::SshSave, ui, true));
+        .push(small_button(tr!("Cancel", "Abbrechen"), Message::SshCancelForm, ui, false))
+        .push(small_button(tr!("Save", "Speichern"), Message::SshSave, ui, true));
     content = content.push(buttons);
 
-    // Im niedrigen Drop-down lässt sich das Formular scrollen
+    // In the low drop-down the form can be scrolled
     let panel =
         container(scrollable(content).height(Length::Shrink).spacing(10)).padding(16).width(480).style(panel_style(ui));
     overlay(panel.into(), Message::SshCancelForm)

@@ -1,11 +1,11 @@
-# Damast Shell-Integration für zsh (wird automatisch geladen, nichts anpassen)
+# Damast shell integration for zsh (loaded automatically, nothing to adjust)
 
 [[ -n $_DAMAST_LOADED ]] && return
 typeset -g _DAMAST_LOADED=1
 
 printf '\e]6973;shell;zsh\a'
 
-# "damast show bild.png" usw., auch wenn Damast nicht im PATH liegt
+# "damast show picture.png" etc., even if Damast is not in PATH
 if [[ -n $DAMAST_BIN ]] && (( ! $+commands[damast] )); then
   damast() { "$DAMAST_BIN" "$@" }
 fi
@@ -26,7 +26,7 @@ _damast_preexec() {
   printf '\e]6973;cmd;%s\a\e]133;C\a' "$(_damast_b64 "$1")"
 }
 
-# Läuft als erstes vor jedem Prompt: Exit-Code melden, Namen und PATH
+# Runs first before every prompt: report exit code, names and PATH
 _damast_precmd() {
   local ec=$?
   if (( _damast_ran )); then
@@ -45,7 +45,7 @@ _damast_precmd() {
     printf '\e]6973;path;%s\a' "$PATH"
   fi
 
-  # Beim ersten Prompt den zweiten Haken ans Ende hängen (nach Hooks aus .zshrc)
+  # At the first prompt append the second hook at the end (after hooks from .zshrc)
   if (( ! ${precmd_functions[(I)_damast_prompt]} )); then
     _damast_orig_ps1=$PS1
     add-zsh-hook precmd _damast_prompt
@@ -115,12 +115,12 @@ _damast_build_prompt() {
       if (( ec )); then s+=$'\n'"%{\e[90m%}└─%{\e[31m%}▶%{\e[0m%} "; else s+=$'\n'"%{\e[90m%}└─%{\e[32m%}▶%{\e[0m%} "; fi
       ;;
   esac
-  # Fenster-/Tab-Titel: benutzer@rechner: ordner
+  # Window/tab title: user@host: folder
   s="%{\e]0;%n@%m: %~\a%}$s"
   print -v PS1 -- "$s"
 }
 
-# Läuft als letztes vor jedem Prompt: Stil anwenden und Prompt markieren
+# Runs last before every prompt: apply the style and mark the prompt
 _damast_prompt() {
   local style=none
   [[ -n $DAMAST_STATE && -r $DAMAST_STATE/prompt ]] && style=$(<$DAMAST_STATE/prompt)
@@ -138,7 +138,7 @@ _damast_prompt() {
       ;;
   esac
   [[ $PS1 == *'133;A'* ]] || PS1=$'%{\e]133;A\a%}'"$PS1"$'%{\e]133;B\a%}'
-  # Mehrzeiliger Prompt: letzte Zeile eigens markieren (wird beim Tippen neu gezeichnet)
+  # Multi-line prompt: mark the last line separately (it is redrawn while typing)
   if [[ $PS1 == *$'\n'* && $PS1 != *'133;P'* ]]; then
     PS1="${PS1%$'\n'*}"$'\n'$'%{\e]133;P\a%}'"${PS1##*$'\n'}"
   fi
