@@ -2,6 +2,7 @@
 
 #[macro_use]
 mod i18n;
+mod about;
 mod ai;
 mod aiview;
 mod blocks;
@@ -97,7 +98,9 @@ fn main() -> iced::Result {
                  damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
                  Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen\n  \
                  damast install       Programm, Icon und Startmenü-Eintrag einrichten\n  \
-                 damast uninstall     wieder entfernen"
+                 damast uninstall     wieder entfernen\n\n  Lizenz: {}   {}",
+                about::LICENSE,
+                about::REPOSITORY
             );
         } else {
             println!(
@@ -105,7 +108,9 @@ fn main() -> iced::Result {
                  damast --toggle      show/hide the drop-down (starts it if needed)\n  damast --dropdown --hidden\n                       \
                  start the drop-down hidden (autostart)\n  damast show IMAGE    show an image in the terminal\n  \
                  damast install       set up program, icon and menu entry\n  \
-                 damast uninstall     remove them again"
+                 damast uninstall     remove them again\n\n  License: {}   {}",
+                about::LICENSE,
+                about::REPOSITORY
             );
         }
         return Ok(());
@@ -257,6 +262,10 @@ pub enum Message {
     AiSetKey,
     AiDeleteKey,
     AiKeyDeleted(Result<(), String>),
+    // About
+    ShowAbout,
+    CloseAbout,
+    OpenUrl(String),
 }
 
 struct Tab {
@@ -360,6 +369,8 @@ struct App {
     ai_requests: u64,
     /// Providers whose preview was already confirmed
     ai_previewed: Vec<String>,
+    /// "About Damast" is open
+    about: bool,
 }
 
 struct PendingConfirm {
@@ -428,6 +439,7 @@ impl App {
             confirm: None,
             ai: None,
             ai_requests: 0,
+            about: false,
             ai_previewed: aiview::load_previewed(&shell::state_dir()),
         };
         if let Some(Err(err)) = app.hooks.reload_if_changed() {
@@ -651,6 +663,12 @@ impl App {
             Entry::new(tr!("AI: set API key", "KI: API-Schlüssel hinterlegen"), "", "ai ki key token api schlüssel kwallet", Command::AiSetKey),
             Entry::new(tr!("AI: delete API key", "KI: API-Schlüssel löschen"), "", "ai ki key token delete remove schlüssel", Command::AiDeleteKey),
         ];
+        entries.push(Entry::new(
+            tr!("About Damast", "Über Damast"),
+            "",
+            "about info version license lizenz über",
+            Command::About,
+        ));
         // Language: the current setting is marked
         let current_language = self.config.language.as_str();
         for (value, label) in [
@@ -774,6 +792,7 @@ impl App {
                 self.config_modified = config::last_modified();
                 Task::none()
             }
+            Command::About => self.update(Message::ShowAbout),
             Command::AiSetKey => self.update(Message::AiSetKey),
             Command::AiDeleteKey => self.update(Message::AiDeleteKey),
             Command::EditHooks => {
@@ -1612,7 +1631,20 @@ impl App {
             | Message::AiSetKey
             | Message::AiDeleteKey
             | Message::AiKeyDeleted(_) => return self.update_ai(message),
+            Message::ShowAbout => {
+                self.palette = None;
+                self.about = true;
+            }
+            Message::CloseAbout => self.about = false,
+            Message::OpenUrl(url) => {
+                let _ = std::process::Command::new("xdg-open")
+                    .arg(url)
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+            }
             Message::Escape => {
+                self.about = false;
                 self.renaming = None;
                 if self.picker.is_some() {
                     return self.update(Message::PickerCancel);
@@ -2156,7 +2188,8 @@ impl App {
             && self.palette.is_none()
             && self.search.is_none()
             && self.confirm.is_none()
-            && !self.ai.as_ref().is_some_and(|b| b.is_modal());
+            && !self.ai.as_ref().is_some_and(|b| b.is_modal())
+            && !self.about;
         let style = widget::Style {
             font: self.font,
             font_size: self.font_size,
@@ -2261,6 +2294,9 @@ impl App {
         }
         if let Some(confirm) = &self.confirm {
             return stack![main, confirm_view(&confirm.text, &self.theme)].into();
+        }
+        if self.about {
+            return stack![main, about::view(&self.theme)].into();
         }
         match &self.picker {
             Some(picker) => {

@@ -408,7 +408,22 @@ chmod 600 ~/.ssh/key
 - ~~v0.11 English UI, German as an option (follows the system language)~~ done
 - Stabilization, then a public Linux beta
 
+## License
+
+Damast is licensed under either of
+
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option. Unless you explicitly state otherwise, any contribution you submit for inclusion
+in Damast shall be dual licensed as above, without any additional terms or conditions.
+
 ## Credits
+
+Damast is built on [iced](https://iced.rs) (MIT) and
+[alacritty_terminal](https://crates.io/crates/alacritty_terminal) (Apache-2.0), plus the other
+open source crates listed in `Cargo.lock`. The patched copies of `iced_wgpu` and `iced_winit` in
+`patches/` keep their MIT license. In Damast: command palette → "About Damast".
 
 Bundled font: [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono),
 licensed under the SIL Open Font License 1.1 (see `assets/fonts/OFL.txt`).

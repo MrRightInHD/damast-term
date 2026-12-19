@@ -29,6 +29,7 @@ pub enum Command {
     DropdownAutostart,
     EditHooks,
     Language(&'static str),
+    About,
     AiSetKey,
     AiDeleteKey,
 }

@@ -8,6 +8,14 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.12.0
+
+- License: MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE), author MrRightInHD
+- "About Damast" in the command palette: version, license, author, link to GitHub (opens the
+  browser) and the main building blocks with their licenses
+- `damast --help` shows license and repository
+- README: license section, credits for iced and alacritty_terminal
+
 ## 0.11.3
 
 - README: screenshots (main window, AI, palette, SSH manager, images)
