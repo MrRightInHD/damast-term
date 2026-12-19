@@ -1,5 +1,7 @@
 //! Damast – ein Terminal, das das Beste aus vielen Terminals vereint.
 
+mod ai;
+mod aiview;
 mod blocks;
 mod config;
 mod dropdown;
@@ -227,6 +229,20 @@ pub enum Message {
     SshFocus {
         back: bool,
     },
+    // KI
+    /// Klick auf "erklären" an einem fehlgeschlagenen Befehl (Sitzung, Prompt)
+    AiExplain(u64, u64),
+    AiSend,
+    AiResult(u64, Result<String, ai::Failure>),
+    AiKeyInput(String),
+    AiKeySave,
+    AiKeySaved(u64, Result<(), String>),
+    AiAccept,
+    AiCopy,
+    AiClose,
+    AiSetKey,
+    AiDeleteKey,
+    AiKeyDeleted(Result<(), String>),
 }
 
 struct Tab {
@@ -324,6 +340,12 @@ struct App {
     hook_typing: HashMap<u64, (String, std::time::Instant)>,
     /// Offene Rückfrage eines "before"-Hooks
     confirm: Option<PendingConfirm>,
+    /// KI-Leiste
+    ai: Option<aiview::Bar>,
+    /// Zähler für KI-Anfragen
+    ai_requests: u64,
+    /// Anbieter, deren Vorschau schon bestätigt wurde
+    ai_previewed: Vec<String>,
 }
 
 struct PendingConfirm {
@@ -390,6 +412,9 @@ impl App {
             last_output: HashMap::new(),
             hook_typing: HashMap::new(),
             confirm: None,
+            ai: None,
+            ai_requests: 0,
+            ai_previewed: aiview::load_previewed(&shell::state_dir()),
         };
         if let Some(Err(err)) = app.hooks.reload_if_changed() {
             app.hooks_error = Some(err);
@@ -588,6 +613,10 @@ impl App {
             action("Schrift Standardgröße", "zoom reset font default", Action::ZoomReset),
             Entry::new("Einstellungen öffnen (config.toml)", "", "config settings preferences", Command::OpenConfig),
             Entry::new("Hooks bearbeiten (hooks.toml)", "", "hooks automation trigger push", Command::EditHooks),
+            action("KI: erklären / zusammenfassen", "ai ki explain summarize llm copilot", Action::Ai),
+            Entry::new("KI: Befehl aus „# Beschreibung“", "Strg+Enter", "ai ki command generate", Command::Action(Action::AiCommand)),
+            Entry::new("KI: API-Schlüssel hinterlegen", "", "ai ki key token api schlüssel kwallet", Command::AiSetKey),
+            Entry::new("KI: API-Schlüssel löschen", "", "ai ki key token delete remove", Command::AiDeleteKey),
         ];
         for (style, description) in [
             ("damast", "Powerline"),
@@ -682,6 +711,8 @@ impl App {
                 Task::none()
             }
             Command::DropdownQuit => iced::exit(),
+            Command::AiSetKey => self.update(Message::AiSetKey),
+            Command::AiDeleteKey => self.update(Message::AiDeleteKey),
             Command::EditHooks => {
                 hooks::ensure_exists();
                 let _ = std::process::Command::new("xdg-open")
@@ -1502,6 +1533,18 @@ impl App {
                     tab.name = (!value.is_empty()).then(|| value.to_string());
                 }
             }
+            Message::AiExplain(..)
+            | Message::AiSend
+            | Message::AiResult(..)
+            | Message::AiKeyInput(_)
+            | Message::AiKeySave
+            | Message::AiKeySaved(..)
+            | Message::AiAccept
+            | Message::AiCopy
+            | Message::AiClose
+            | Message::AiSetKey
+            | Message::AiDeleteKey
+            | Message::AiKeyDeleted(_) => return self.update_ai(message),
             Message::Escape => {
                 self.renaming = None;
                 if self.picker.is_some() {
@@ -1511,6 +1554,9 @@ impl App {
                     return Task::none();
                 }
                 if self.confirm.take().is_some() {
+                    return Task::none();
+                }
+                if self.ssh_panel.is_none() && self.ai.take().is_some() {
                     return Task::none();
                 }
                 if self.ssh_panel.is_none() && self.search.is_some() {
@@ -1850,6 +1896,21 @@ impl App {
                     return iced::clipboard::write(text);
                 }
             }
+            Action::Ai => {
+                if let Some(id) = self.focused().map(|t| t.id) {
+                    // Nochmal drücken schließt die Leiste
+                    if self.ai.as_ref().is_some_and(|b| b.terminal == id && !b.is_modal()) {
+                        self.ai = None;
+                        return Task::none();
+                    }
+                    return self.ai_start(id, AiSource::Auto);
+                }
+            }
+            Action::AiCommand => {
+                if let Some(id) = self.focused().map(|t| t.id) {
+                    return self.ai_start(id, AiSource::Command);
+                }
+            }
             Action::CopyCommand => {
                 if let Some(text) = self.focused().and_then(|t| t.selected_block().and_then(|b| t.block_command(b))) {
                     return iced::clipboard::write(text);
@@ -2027,7 +2088,8 @@ impl App {
             && self.ssh_panel.is_none()
             && self.palette.is_none()
             && self.search.is_none()
-            && self.confirm.is_none();
+            && self.confirm.is_none()
+            && !self.ai.as_ref().is_some_and(|b| b.is_modal());
         let style = widget::Style {
             font: self.font,
             font_size: self.font_size,
@@ -2044,6 +2106,7 @@ impl App {
                     let active = pane == tab.focus && keyboard_free;
                     TerminalView::new(terminal, &self.theme, style, active, highlight, &self.history)
                         .ssh(self.ssh_info(*id))
+                        .ai(self.ai_settings().is_ok(), self.ai.is_some())
                         .search(
                             self.search
                                 .as_ref()
@@ -2119,6 +2182,9 @@ impl App {
         if let Some(search) = &self.search {
             main = main.push(search::view(search, &self.theme));
         }
+        if let Some(bar) = &self.ai {
+            main = main.push(aiview::view(bar, &self.theme, 380.0));
+        }
 
         if let Some(panel) = &self.ssh_panel {
             return stack![main, sshpanel::view(panel, &self.ssh_meta, &self.theme)].into();
@@ -2165,6 +2231,13 @@ impl App {
         }
         if self.confirm.is_some() {
             subscriptions.push(event::listen_with(confirm_keys));
+        }
+        if self.palette.is_none() && self.ssh_panel.is_none() && self.confirm.is_none() {
+            match self.ai.as_ref().map(|b| &b.state) {
+                Some(aiview::State::Preview) => subscriptions.push(event::listen_with(ai_keys)),
+                Some(aiview::State::Command(_)) => subscriptions.push(event::listen_with(ai_command_keys)),
+                _ => {}
+            }
         }
         if self.search.is_some() && self.palette.is_none() && self.ssh_panel.is_none() && self.picker.is_none() {
             subscriptions.push(event::listen_with(search_keys));
@@ -2380,4 +2453,333 @@ fn send_notification(title: &str, body: &str, icon: &str) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+}
+
+// --- KI ------------------------------------------------------------------------------------
+
+/// Was an die KI gehen soll
+enum AiSource {
+    /// Strg+Shift+A: Markierung, "#"-Zeile, markierter oder letzter Befehl
+    Auto,
+    /// Ein bestimmter Befehlsblock
+    Block(u64),
+    /// "# Beschreibung" in der Eingabezeile
+    Command,
+}
+
+impl App {
+    fn ai_settings(&self) -> Result<ai::Settings, String> {
+        match ai::Provider::from_config(&self.config.ai_provider)? {
+            Some(provider) => Ok(ai::Settings::new(provider, &self.config.ai_model, &self.config.ai_url)),
+            None => Err("Die KI ist ausgeschaltet (ai_provider = \"off\" in der config.toml).".to_string()),
+        }
+    }
+
+    fn ai_context(&self, id: u64) -> ai::Context {
+        let shell = self
+            .terminals
+            .get(&id)
+            .and_then(|t| t.shell().kind)
+            .map(|kind| format!("{kind:?}").to_lowercase())
+            .unwrap_or_default();
+        ai::Context { shell, os: ai::system_name(), remote: self.ssh_active.contains_key(&id) }
+    }
+
+    /// Leiste mit einer Meldung (ohne Anfrage) zeigen.
+    fn ai_message(&mut self, terminal: u64, title: &str, state: aiview::State) {
+        let settings = self
+            .ai_settings()
+            .unwrap_or_else(|_| ai::Settings::new(ai::Provider::Ollama, &self.config.ai_model, &self.config.ai_url));
+        self.ai = Some(aiview::Bar { terminal, request: 0, title: title.to_string(), settings, prompt: None, state });
+    }
+
+    /// Anfrage zusammenstellen und (nach Vorschau) senden.
+    fn ai_start(&mut self, id: u64, source: AiSource) -> Task<Message> {
+        let Some(terminal) = self.terminals.get(&id) else { return Task::none() };
+        let settings = match self.ai_settings() {
+            Ok(settings) => settings,
+            Err(err) => {
+                self.ai_message(id, "KI", aiview::State::Error(err));
+                return Task::none();
+            }
+        };
+        // Gesperrte SSH-Gruppen: aus dieser Sitzung geht nichts raus
+        let (_, group) = self.host_context(id);
+        if let Some(group) = group
+            && self.config.ai_blocked_groups.iter().any(|g| g.eq_ignore_ascii_case(&group))
+        {
+            self.ai_message(
+                id,
+                "KI gesperrt",
+                aiview::State::Error(format!(
+                    "In der SSH-Gruppe „{group}“ ist die KI gesperrt (ai_blocked_groups), es wird nichts gesendet."
+                )),
+            );
+            return Task::none();
+        }
+
+        let ctx = self.ai_context(id);
+        let max_lines = self.config.ai_max_lines;
+        let typed = terminal.typed_command();
+        let description = typed.trim().strip_prefix('#').map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+
+        let block_prompt = |terminal: &Terminal, prompt: u64| -> Option<ai::Prompt> {
+            let command = terminal.block_command(prompt)?;
+            let exit = terminal.shell().blocks.get(&prompt).and_then(|b| b.exit);
+            let output = terminal.block_output(prompt).unwrap_or_default();
+            Some(ai::block_prompt(&command, exit, &output, max_lines, &ctx))
+        };
+        let (prompt, selection) = match source {
+            AiSource::Command => match description {
+                Some(d) => (Some(ai::command_prompt(&d, &ctx)), false),
+                None => (None, false),
+            },
+            AiSource::Block(prompt) => (block_prompt(terminal, prompt), false),
+            AiSource::Auto => {
+                if let Some(selection) = terminal.selection_text() {
+                    (Some(ai::selection_prompt(&selection, max_lines, &ctx)), true)
+                } else if let Some(d) = description {
+                    (Some(ai::command_prompt(&d, &ctx)), false)
+                } else {
+                    // Markierter Befehl, sonst der zuletzt beendete
+                    let block = terminal.selected_block().or_else(|| {
+                        let shell = terminal.shell();
+                        shell.blocks.iter().filter(|(_, b)| b.exit.is_some() && b.command.is_some()).map(|(id, _)| *id).max()
+                    });
+                    (block.and_then(|b| block_prompt(terminal, b)), false)
+                }
+            }
+        };
+        let Some(prompt) = prompt else {
+            self.ai_message(
+                id,
+                "KI",
+                aiview::State::Error(
+                    "Nichts zum Senden: Text markieren, einen Befehl auswählen (Klick in den linken Rand) \
+                     oder „# Beschreibung“ tippen und Strg+Enter."
+                        .to_string(),
+                ),
+            );
+            return Task::none();
+        };
+
+        let preview = match self.config.ai_preview.as_str() {
+            "always" => true,
+            "never" => false,
+            _ => !self.ai_previewed.iter().any(|p| p == settings.provider.id()),
+        };
+        let title = aiview::title(prompt.kind, selection).to_string();
+        self.ai = Some(aiview::Bar {
+            terminal: id,
+            request: 0,
+            title,
+            settings,
+            prompt: Some(prompt),
+            state: if preview { aiview::State::Preview } else { aiview::State::Waiting },
+        });
+        if preview { Task::none() } else { self.ai_send() }
+    }
+
+    /// Anfrage der Leiste abschicken (im Hintergrund).
+    fn ai_send(&mut self) -> Task<Message> {
+        self.ai_requests += 1;
+        let request = self.ai_requests;
+        let Some(bar) = self.ai.as_mut() else { return Task::none() };
+        let Some(prompt) = bar.prompt.clone() else { return Task::none() };
+        bar.request = request;
+        bar.state = aiview::State::Waiting;
+        let settings = bar.settings.clone();
+        debug_log!("KI-Anfrage {request} an {} ({})", settings.provider.label(), settings.model);
+        Task::perform(
+            async move {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                // Eigener Thread: Schlüsselbund (D-Bus) und HTTP blockieren
+                std::thread::spawn(move || {
+                    let _ = tx.send(ai::ask(&settings, &prompt));
+                });
+                rx.await.unwrap_or_else(|_| Err(ai::Failure::Other("Anfrage abgebrochen".to_string())))
+            },
+            move |result| Message::AiResult(request, result),
+        )
+    }
+
+    fn ai_need_key(&mut self, reason: Option<String>) -> Task<Message> {
+        if let Some(bar) = self.ai.as_mut() {
+            bar.state = aiview::State::NeedKey { reason, input: String::new(), saving: false };
+        }
+        iced::widget::operation::focus(aiview::KEY_INPUT)
+    }
+
+    fn update_ai(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::AiExplain(id, prompt) => return self.ai_start(id, AiSource::Block(prompt)),
+            Message::AiSend => {
+                if let Some(bar) = &self.ai
+                    && matches!(bar.state, aiview::State::Preview)
+                {
+                    let id = bar.settings.provider.id().to_string();
+                    if !self.ai_previewed.contains(&id) {
+                        self.ai_previewed.push(id);
+                        aiview::save_previewed(&shell::state_dir(), &self.ai_previewed);
+                    }
+                    return self.ai_send();
+                }
+            }
+            Message::AiResult(request, result) => {
+                let Some(bar) = self.ai.as_mut().filter(|b| b.request == request) else { return Task::none() };
+                match result {
+                    Ok(answer) => {
+                        let command = bar.prompt.as_ref().is_some_and(|p| p.kind == ai::Kind::Command);
+                        bar.state = if command {
+                            aiview::State::Command(ai::clean_command(&answer))
+                        } else {
+                            aiview::State::Answer(answer)
+                        };
+                    }
+                    Err(ai::Failure::NoKey) => return self.ai_need_key(None),
+                    Err(ai::Failure::BadKey(reason)) => return self.ai_need_key(Some(reason)),
+                    Err(ai::Failure::Other(err)) => bar.state = aiview::State::Error(err),
+                }
+            }
+            Message::AiKeyInput(value) => {
+                if let Some(aiview::Bar { state: aiview::State::NeedKey { input, .. }, .. }) = self.ai.as_mut() {
+                    *input = value;
+                }
+            }
+            Message::AiKeySave => {
+                self.ai_requests += 1;
+                let request = self.ai_requests;
+                let Some(bar) = self.ai.as_mut() else { return Task::none() };
+                let aiview::State::NeedKey { input, saving, .. } = &mut bar.state else { return Task::none() };
+                let key = input.trim().to_string();
+                if key.is_empty() || *saving {
+                    return Task::none();
+                }
+                *saving = true;
+                bar.request = request;
+                let provider = bar.settings.provider;
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = tx.send(ai::store_key(provider, &key));
+                        });
+                        rx.await.unwrap_or_else(|_| Err("abgebrochen".to_string()))
+                    },
+                    move |result| Message::AiKeySaved(request, result),
+                );
+            }
+            Message::AiKeySaved(request, result) => {
+                let Some(bar) = self.ai.as_mut().filter(|b| b.request == request) else { return Task::none() };
+                match result {
+                    // Wartende Anfrage gleich abschicken
+                    Ok(()) if bar.prompt.is_some() => return self.ai_send(),
+                    Ok(()) => {
+                        bar.state = aiview::State::Info(format!(
+                            "Schlüssel für {} in KWallet gespeichert.",
+                            bar.settings.provider.label()
+                        ))
+                    }
+                    Err(err) => bar.state = aiview::State::Error(err),
+                }
+            }
+            Message::AiAccept => {
+                if let Some(bar) = self.ai.take() {
+                    if let aiview::State::Command(command) = &bar.state
+                        && !command.starts_with('#')
+                        && let Some(terminal) = self.terminals.get(&bar.terminal)
+                    {
+                        // Ans Zeilenende, Zeile leeren, Befehl einfügen. Enter drückt der Benutzer.
+                        // Getippt statt eingefügt (sonst markiert bash den Text als Einfügung)
+                        let mut bytes = b"\x05\x15".to_vec();
+                        bytes.extend_from_slice(command.as_bytes());
+                        terminal.input(bytes);
+                    } else {
+                        self.ai = Some(bar);
+                    }
+                }
+            }
+            Message::AiCopy => {
+                if let Some(aiview::Bar { state: aiview::State::Answer(answer), .. }) = &self.ai {
+                    return iced::clipboard::write(answer.clone());
+                }
+            }
+            Message::AiClose => self.ai = None,
+            Message::AiSetKey => {
+                let id = self.tabs.get(self.active).and_then(|t| t.focused_terminal()).unwrap_or(0);
+                let keep = self.ai.as_ref().and_then(|b| b.prompt.clone());
+                match self.ai_settings() {
+                    Ok(settings) if !settings.provider.needs_key() => {
+                        self.ai_message(id, "KI", aiview::State::Info("Ollama braucht keinen Schlüssel.".to_string()));
+                    }
+                    Ok(settings) => {
+                        self.ai = Some(aiview::Bar {
+                            terminal: id,
+                            request: 0,
+                            title: "Schlüssel hinterlegen".to_string(),
+                            settings,
+                            prompt: keep,
+                            state: aiview::State::Preview,
+                        });
+                        return self.ai_need_key(None);
+                    }
+                    Err(err) => self.ai_message(id, "KI", aiview::State::Error(err)),
+                }
+            }
+            Message::AiDeleteKey => {
+                let id = self.tabs.get(self.active).and_then(|t| t.focused_terminal()).unwrap_or(0);
+                match self.ai_settings() {
+                    Ok(settings) => {
+                        let provider = settings.provider;
+                        self.ai_message(id, "Schlüssel löschen", aiview::State::Waiting);
+                        return Task::perform(
+                            async move {
+                                let (tx, rx) = futures::channel::oneshot::channel();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(ai::delete_key(provider));
+                                });
+                                rx.await.unwrap_or_else(|_| Err("abgebrochen".to_string()))
+                            },
+                            Message::AiKeyDeleted,
+                        );
+                    }
+                    Err(err) => self.ai_message(id, "KI", aiview::State::Error(err)),
+                }
+            }
+            Message::AiKeyDeleted(result) => {
+                if let Some(bar) = self.ai.as_mut() {
+                    bar.state = match result {
+                        Ok(()) => aiview::State::Info(format!(
+                            "Schlüssel für {} aus KWallet gelöscht.",
+                            bar.settings.provider.label()
+                        )),
+                        Err(err) => aiview::State::Error(err),
+                    };
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+}
+
+/// Enter in der KI-Leiste: Vorschau senden bzw. Befehl übernehmen.
+fn ai_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            ..
+        }) => Some(Message::AiSend),
+        _ => None,
+    }
+}
+
+fn ai_command_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            ..
+        }) => Some(Message::AiAccept),
+        _ => None,
+    }
 }

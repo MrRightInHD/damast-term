@@ -35,6 +35,10 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    /// KI: Markierung, markierten oder letzten Befehl erklären
+    Ai,
+    /// KI: "# Beschreibung" in der Eingabezeile -> Befehl
+    AiCommand,
 }
 
 /// `key` ist die Taste ohne Modifikatoren (z. B. "t", nicht "T").
@@ -61,6 +65,7 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
                     "+" | "=" => Some(Action::ZoomIn),
                     "-" => Some(Action::ZoomOut),
                     "0" => Some(Action::ZoomReset),
+                    "a" => Some(Action::Ai),
                     _ => None,
                 };
             }
@@ -86,6 +91,7 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
             }
             if ctrl && !shift && !alt {
                 return match named {
+                    Named::Enter => Some(Action::AiCommand),
                     Named::PageUp => Some(Action::PrevTab),
                     Named::PageDown => Some(Action::NextTab),
                     _ => None,
@@ -133,5 +139,7 @@ pub fn label(action: Action) -> &'static str {
         Action::ZoomIn => "Strg+Shift+Plus",
         Action::ZoomOut => "Strg+Shift+Minus",
         Action::ZoomReset => "Strg+Shift+0",
+        Action::Ai => "Strg+Shift+A",
+        Action::AiCommand => "Strg+Enter",
     }
 }

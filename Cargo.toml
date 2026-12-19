@@ -1,6 +1,6 @@
 [package]
 name = "damast-term"
-version = "0.9.2"
+version = "0.10.2"
 edition = "2024"
 description = "A terminal that combines the best of many terminals in one"
 repository = "https://github.com/MrRightInHD/damast-term"
@@ -20,6 +20,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 flate2 = "1"
 regex = "1"
 ureq = "3"
+keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 dirs = "7.0.0"

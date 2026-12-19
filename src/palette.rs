@@ -28,6 +28,8 @@ pub enum Command {
     DropdownSetup,
     DropdownAutostart,
     EditHooks,
+    AiSetKey,
+    AiDeleteKey,
 }
 
 #[derive(Debug, Clone)]

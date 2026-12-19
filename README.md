@@ -9,7 +9,7 @@ together in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.9), used daily on Bazzite (KDE Plasma, Wayland).
+> Status: early development (v0.10), used daily on Bazzite (KDE Plasma, Wayland).
 > Linux first, other platforms later.
 
 ## Features
@@ -61,6 +61,9 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
   matching output, directory change, or before running a command (confirmation for dangerous
   commands). Actions: run a command, type text, desktop notification, push (Pushover, Gotify, ntfy,
   webhook), highlight lines, color the tab.
+- AI assistance (Ollama locally, Claude, OpenAI): explain a failed command, summarize output,
+  turn a description into a command. The AI never runs anything, only what you select is sent,
+  secrets are masked, API keys live in KWallet / Secret Service.
 
 ## Keyboard shortcuts
 
@@ -89,6 +92,8 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 | Shift+Home / Shift+End | Scroll to top / bottom |
 | Ctrl+Shift+Plus / Minus / 0 | Bigger / smaller / default font size |
 | Shift + mouse | Select text even if an app uses the mouse |
+| Ctrl+Shift+A | AI: explain the selection, the selected or the last command (press again to close) |
+| `# description` + Ctrl+Enter | AI: suggest a command (Enter puts it into the prompt, it is not run) |
 
 ## Configuration
 
@@ -166,6 +171,62 @@ chafa -f kitty picture.png             # or -f sixels
 Images use at most `image_memory_mb` (default 256 MB) per pane; the oldest ones are dropped first.
 Not supported yet: Kitty animation frames and Unicode placeholders (used by some tools inside tmux).
 
+## AI assistance
+
+| What | How |
+|---|---|
+| Explain a failed command | Click `✗ … · erklären` next to it, or Ctrl+Shift+A |
+| Explain / summarize text | Select it, then Ctrl+Shift+A (without a selection: selected or last command) |
+| Command from a description | Type `# show the biggest folders here`, then Ctrl+Enter |
+
+Settings in `config.toml`:
+
+```toml
+ai_provider = "ollama"      # ollama (local, free), claude, openai or off
+ai_model = ""               # empty = provider default
+ai_url = ""                 # e.g. "http://192.168.1.20:11434" for Ollama on another machine
+ai_blocked_groups = ["Customers"]   # never send anything from SSH sessions in these groups
+ai_preview = "first"        # show what is sent: first (once per provider), always, never
+ai_max_lines = 200          # at most this many lines of output
+```
+
+Ollama on Linux with an AMD GPU (rootless Podman, starts with your session) –
+`~/.config/containers/systemd/ollama.container`:
+
+```ini
+[Container]
+Image=docker.io/ollama/ollama:rocm
+ContainerName=ollama
+AddDevice=/dev/kfd
+AddDevice=/dev/dri
+GroupAdd=keep-groups
+SecurityLabelType=container_runtime_t
+# only for RDNA2 cards below the RX 6800, e.g. RX 6700/6750 XT
+Environment=HSA_OVERRIDE_GFX_VERSION=10.3.0
+Volume=ollama:/root/.ollama
+PublishPort=127.0.0.1:11434:11434
+
+[Service]
+Restart=always
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
+```
+
+Then `systemctl --user daemon-reload && systemctl --user start ollama` and
+`podman exec -it ollama ollama pull qwen2.5-coder:7b`.
+
+Privacy rules:
+
+- Only what you pick is sent (selection, one command block, or your description) – never the whole
+  scrollback, never automatically.
+- Passwords, tokens, private keys, `user:pass@` in URLs and similar are replaced with `[GEHEIM]` first.
+- The AI cannot execute anything. A suggested command only lands in your prompt; you press Enter.
+- API keys are stored in KWallet / Secret Service (asked for on first use, or via the palette:
+  "KI: API-Schlüssel hinterlegen"). `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` take precedence if set.
+  Ollama needs no key. Note: a Claude or ChatGPT chat subscription does not include API access.
+
 ## Installing
 
 Build a release and install it for your user (no root needed):
@@ -240,7 +301,9 @@ chmod 600 ~/.ssh/key
 - ~~v0.7 Drop-down mode~~ done
 - ~~v0.8 Images (Kitty, Sixel, iTerm2)~~ done
 - ~~v0.9 Hooks~~ done
-- v0.10 AI assistance (Ollama, Claude, OpenAI, GitHub Models)
+- ~~v0.10 AI assistance (Ollama, Claude, OpenAI)~~ done
+- v0.11 English UI by default, German as an option
+- Stabilization, then a public Linux beta
 
 ## Credits
 

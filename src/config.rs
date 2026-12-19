@@ -42,6 +42,12 @@ pub struct Config {
     pub dropdown_width: f32,
     pub dropdown_hide_on_blur: bool,
     pub image_memory_mb: usize,
+    pub ai_provider: String,
+    pub ai_model: String,
+    pub ai_url: String,
+    pub ai_blocked_groups: Vec<String>,
+    pub ai_preview: String,
+    pub ai_max_lines: usize,
 }
 
 impl Default for Config {
@@ -69,6 +75,12 @@ impl Default for Config {
             dropdown_width: 1.0,
             dropdown_hide_on_blur: false,
             image_memory_mb: 256,
+            ai_provider: "ollama".to_string(),
+            ai_model: String::new(),
+            ai_url: String::new(),
+            ai_blocked_groups: Vec::new(),
+            ai_preview: "first".to_string(),
+            ai_max_lines: 200,
         }
     }
 }
@@ -84,6 +96,9 @@ impl Config {
         self.dropdown_height = self.dropdown_height.clamp(0.1, 1.0);
         self.dropdown_width = self.dropdown_width.clamp(0.2, 1.0);
         self.image_memory_mb = self.image_memory_mb.clamp(16, 8192);
+        self.ai_max_lines = self.ai_max_lines.clamp(10, 5000);
+        self.ai_provider = self.ai_provider.trim().to_lowercase();
+        self.ai_preview = self.ai_preview.trim().to_lowercase();
         if self.font_family.trim().is_empty() {
             self.font_family = Config::default().font_family;
         }
@@ -170,6 +185,24 @@ dropdown_hide_on_blur = false
 # Bilder im Terminal (Kitty-Protokoll, Sixel, iTerm2; z. B. chafa, timg, yazi, "damast show").
 # Höchstens so viel Speicher in MB pro Tab/Bereich, danach fallen die ältesten Bilder heraus.
 image_memory_mb = 256
+
+# --- KI ---
+# Strg+Shift+A: markierten Text oder den letzten Befehl erklären bzw. zusammenfassen.
+# "# Beschreibung" tippen und Strg+Enter: daraus wird ein Befehl (ausgeführt wird nichts).
+# Klick auf "✗ … · erklären" an einem fehlgeschlagenen Befehl: Fehler erklären.
+# Anbieter: "ollama" (lokal, kostenlos), "claude", "openai" oder "off" (aus)
+# API-Schlüssel (Claude, OpenAI) liegen nicht hier, sondern in KWallet (Damast fragt danach).
+ai_provider = "ollama"
+# Modell, leer = Standard des Anbieters
+ai_model = ""
+# Eigene Adresse, leer = Standard (z. B. "http://192.168.1.20:11434" für Ollama im Netz)
+ai_url = ""
+# In diesen SSH-Gruppen wird nie etwas an die KI gesendet, z. B. ["Kunden"]
+ai_blocked_groups = []
+# Vorschau, was gesendet wird: "first" (einmal pro Anbieter), "always" oder "never"
+ai_preview = "first"
+# Höchstens so viele Zeilen Ausgabe mitschicken
+ai_max_lines = 200
 "##;
 
 pub fn dir() -> PathBuf {
@@ -197,7 +230,8 @@ pub fn ensure_exists() {
             ("shell_integration", "# --- Shell-Integration", "# --- Sitzung"),
             ("restore_session", "# --- Sitzung", "# --- Drop-down"),
             ("dropdown_height", "# --- Drop-down", "# --- Bilder"),
-            ("image_memory_mb", "# --- Bilder", ""),
+            ("image_memory_mb", "# --- Bilder", "# --- KI"),
+            ("ai_provider", "# --- KI", ""),
         ];
         let mut updated = text.trim_end().to_string();
         for (key, start, end) in sections {

@@ -83,6 +83,10 @@ pub struct TerminalView<'a> {
     ssh: Option<(String, Color)>,
     /// Suchtreffer und aktueller Treffer
     search: Option<(&'a [Match], Option<usize>)>,
+    /// KI eingeschaltet (dann "erklären" an fehlgeschlagenen Befehlen)
+    ai: bool,
+    /// KI-Leiste offen: Esc schließt sie und geht nicht an die Shell
+    ai_bar: bool,
 }
 
 impl<'a> TerminalView<'a> {
@@ -94,11 +98,17 @@ impl<'a> TerminalView<'a> {
         highlight: Highlight,
         history: &'a History,
     ) -> Self {
-        Self { terminal, theme, style, active, highlight, history, ssh: None, search: None }
+        Self { terminal, theme, style, active, highlight, history, ssh: None, search: None, ai: false, ai_bar: false }
     }
 
     pub fn ssh(mut self, ssh: Option<(String, Color)>) -> Self {
         self.ssh = ssh;
+        self
+    }
+
+    pub fn ai(mut self, enabled: bool, bar_open: bool) -> Self {
+        self.ai = enabled;
+        self.ai_bar = bar_open;
         self
     }
 
@@ -174,6 +184,8 @@ struct State {
     reported_button: Option<u8>,
     last_report_cell: Option<(usize, usize)>,
     scroll_pixels: f32,
+    /// Zuletzt gezeichnete "erklären"-Plaketten: Fläche und Prompt
+    explain_badges: std::cell::RefCell<Vec<(Rectangle, u64)>>,
 }
 
 impl State {
@@ -276,6 +288,11 @@ impl TerminalView<'_> {
         let mode = self.terminal.mode();
         let lines = self.terminal.size().lines as i32;
 
+        // KI-Leiste offen: Esc schließt nur die Leiste (kein Esc an die Shell)
+        if self.ai_bar && matches!(key, Key::Named(Named::Escape)) && mods.is_empty() {
+            return true;
+        }
+
         // Vorschlag übernehmen (vor den Tastenkürzeln, weil Alt+Pfeil rechts sonst den
         // Bereich wechselt): Pfeil rechts/Ende alles, Alt/Strg+Pfeil rechts ein Wort.
         // Ohne Vorschlag haben die Tasten ihre normale Funktion.
@@ -296,8 +313,14 @@ impl TerminalView<'_> {
             }
         }
 
-        // Tastenkürzel von Damast
-        if let Some(action) = shortcuts::lookup(key, mods) {
+        // Tastenkürzel von Damast. Strg+Enter nur bei "# Beschreibung" (sonst normales Enter)
+        let action = shortcuts::lookup(key, mods).filter(|action| {
+            *action != Action::AiCommand
+                || (self.ai
+                    && !mode.contains(TermMode::ALT_SCREEN)
+                    && self.terminal.typed_command().trim_start().starts_with('#'))
+        });
+        if let Some(action) = action {
             match action {
                 Action::Copy => {
                     // Markierter Text hat Vorrang, sonst die Ausgabe des markierten Blocks
@@ -495,6 +518,17 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                             mouse::Button::Right => 2,
                             _ => return,
                         };
+                        // Klick auf "erklären" an einem fehlgeschlagenen Befehl
+                        if *button == mouse::Button::Left
+                            && !reporting
+                            && let Some(position) = over
+                            && let Some((_, prompt)) =
+                                state.explain_badges.borrow().iter().find(|(r, _)| r.contains(position)).copied()
+                        {
+                            shell.publish(Message::AiExplain(self.id(), prompt));
+                            shell.capture_event();
+                            return;
+                        }
                         // Klick in den linken Rand markiert den Befehlsblock
                         let in_gutter = over.is_some_and(|p| p.x - bounds.x < self.style.padding.max(6.0));
                         if in_gutter && *button == mouse::Button::Left && !reporting {
@@ -594,7 +628,12 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) && !self.terminal.mode().intersects(TermMode::MOUSE_MODE) {
+        let state = _tree.state.downcast_ref::<State>();
+        if let Some(position) = cursor.position_over(layout.bounds())
+            && state.explain_badges.borrow().iter().any(|(r, _)| r.contains(position))
+        {
+            mouse::Interaction::Pointer
+        } else if cursor.is_over(layout.bounds()) && !self.terminal.mode().intersects(TermMode::MOUSE_MODE) {
             mouse::Interaction::Text
         } else {
             mouse::Interaction::default()
@@ -919,6 +958,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 .collect()
         };
         let mut badges: Vec<(String, Point, Color)> = Vec::new();
+        let mut explain_hits: Vec<(Rectangle, u64)> = Vec::new();
         for &(id, start, end, starts_here) in &segments {
             let Some(&(exit, duration, running)) = block_info.get(&id) else { continue };
             let color = match exit {
@@ -959,9 +999,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 } else {
                     format!("✗ {exit} · {}", format_duration(duration))
                 };
-                let needed = label.chars().count() + 3;
-                if row_end[start] + needed < columns {
-                    let right = origin.x + columns as f32 * cw;
+                let right = origin.x + columns as f32 * cw;
+                // Fehlgeschlagen und KI an: "· erklären" anhängen, wenn Platz ist
+                let explain = format!("{label} · erklären");
+                if exit != 0 && self.ai && row_end[start] + explain.chars().count() + 3 < columns {
+                    let width = explain.chars().count() as f32 * cw * 0.85;
+                    explain_hits.push((Rectangle::new(Point::new(right - width, top), Size::new(width, ch)), id));
+                    badges.push((explain, Point::new(right, top), Color { a: 0.9, ..color }));
+                } else if row_end[start] + label.chars().count() + 3 < columns {
                     badges.push((label, Point::new(right, top), Color { a: 0.9, ..color }));
                 }
             }
@@ -1063,6 +1108,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
         }
         drop(term);
 
+        *state.explain_badges.borrow_mut() = explain_hits;
         for (label, position, color) in badges {
             renderer.fill_text(
                 text::Text {

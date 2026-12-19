@@ -8,6 +8,39 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.10.2
+
+- GitHub Models entfernt: der Dienst wurde am 30.07.2026 eingestellt (antwortete nur noch „OK“).
+  Ist noch ai_provider = "github" eingestellt, erscheint ein klarer Hinweis.
+- Standard-Anbieter ist jetzt Ollama (lokal, kostenlos, kein Schlüssel)
+- README: Einrichtung von Ollama mit AMD-Grafikkarte per Podman
+
+## 0.10.1
+
+- GitHub Models: Antwort war „nicht lesbar“, weil GitHub beim Accept-Header
+  application/vnd.github+json nur den nackten Text schickt. Jetzt application/json,
+  reine Textantworten werden zusätzlich verstanden.
+- Unlesbare Antworten zeigen Status, Typ und Anfang der Antwort
+
+## 0.10.0
+
+- KI-Hilfe mit GitHub Models (Standard), OpenAI, Claude und Ollama (lokal oder im Netz)
+  - Strg+Shift+A: Markierung erklären bzw. markierten oder letzten Befehl erklären/zusammenfassen,
+    nochmal drücken schließt die Leiste
+  - Fehlgeschlagene Befehle zeigen „✗ … · erklären“, ein Klick erklärt den Fehler
+  - „# Beschreibung“ + Strg+Enter: Befehlsvorschlag, Enter übernimmt ihn in die Eingabezeile
+    (wird nie ausgeführt). Ohne „#“ ist Strg+Enter ein normales Enter.
+  - Antworten in einer Leiste unten (Kopieren, Esc schließt, Esc geht dabei nicht an die Shell)
+- Datenschutz: nur Ausgewähltes wird gesendet, höchstens ai_max_lines Zeilen; Passwörter, Tokens,
+  private Schlüssel, Zugangsdaten in URLs usw. werden vorher durch [GEHEIM] ersetzt;
+  ai_blocked_groups sperrt SSH-Gruppen; Vorschau beim ersten Senden pro Anbieter (ai_preview)
+- API-Schlüssel in KWallet / Secret Service (Eingabe in der Leiste oder über die Palette,
+  „KI: API-Schlüssel löschen“), alternativ GITHUB_TOKEN / OPENAI_API_KEY / ANTHROPIC_API_KEY.
+  Abgelehnter Schlüssel: Damast fragt neu.
+- Unbekanntes Modell bei GitHub Models: Fehlermeldung nennt verfügbare Modelle
+- Neue Einstellungen ai_provider, ai_model, ai_url, ai_blocked_groups, ai_preview, ai_max_lines
+  (werden in bestehende config.toml eingetragen)
+
 ## 0.9.2
 
 - Hooks: neue Bedingung `except` (Ausnahmen), z. B. damit „Befehl fertig“ nicht beim Beenden von
