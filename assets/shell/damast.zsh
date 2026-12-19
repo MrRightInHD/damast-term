@@ -78,13 +78,15 @@ _damast_git_branch() {
 }
 
 _damast_build_prompt() {
-  local ec=$_damast_status s="" b pl=$'\xee\x82\xb0' git=$'\xee\x82\xa0'
+  local ec=$_damast_status s="" b pl=$'\xee\x82\xb0' git=$'\xee\x82\xa0' who='%n@%m'
+  # DAMAST_PROMPT_HOST replaces user@host (e.g. for screenshots)
+  [[ -n $DAMAST_PROMPT_HOST ]] && who=${DAMAST_PROMPT_HOST//\%/%%}
   _damast_git_branch
   b=$_damast_branch
   case $1 in
     damast)
       (( ec )) && s+="%{\e[97;41m%} ✗ $ec %{\e[31;44m%}$pl"
-      s+="%{\e[30;44m%} %n@%m %{\e[34;100m%}$pl%{\e[97;100m%} %~ "
+      s+="%{\e[30;44m%} $who %{\e[34;100m%}$pl%{\e[97;100m%} %~ "
       if [[ -n $b ]]; then
         s+="%{\e[90;45m%}$pl%{\e[30;45m%} $git $b %{\e[35;49m%}$pl"
       else
@@ -104,19 +106,19 @@ _damast_build_prompt() {
       s+=" "
       ;;
     classic)
-      s="[%{\e[32m%}%n@%m%{\e[0m%} %{\e[34m%}%1~%{\e[0m%}"
+      s="[%{\e[32m%}$who%{\e[0m%} %{\e[34m%}%1~%{\e[0m%}"
       [[ -n $b ]] && s+=" %{\e[35m%}($b)%{\e[0m%}"
       if (( ec )); then s+="]%{\e[31m%}%#%{\e[0m%} "; else s+="]%# "; fi
       ;;
     twoline)
-      s="%{\e[90m%}┌─[%{\e[32m%}%n@%m%{\e[90m%}]─[%{\e[1;34m%}%~%{\e[0;90m%}]"
+      s="%{\e[90m%}┌─[%{\e[32m%}$who%{\e[90m%}]─[%{\e[1;34m%}%~%{\e[0;90m%}]"
       [[ -n $b ]] && s+="─[%{\e[35m%}$git $b%{\e[90m%}]"
       (( ec )) && s+="─[%{\e[31m%}✗ $ec%{\e[90m%}]"
       if (( ec )); then s+=$'\n'"%{\e[90m%}└─%{\e[31m%}▶%{\e[0m%} "; else s+=$'\n'"%{\e[90m%}└─%{\e[32m%}▶%{\e[0m%} "; fi
       ;;
   esac
   # Window/tab title: user@host: folder
-  s="%{\e]0;%n@%m: %~\a%}$s"
+  s="%{\e]0;$who: %~\a%}$s"
   print -v PS1 -- "$s"
 }
 

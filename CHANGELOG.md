@@ -8,6 +8,19 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.11.3
+
+- README: screenshots (main window, AI, palette, SSH manager, images)
+- Fix: when missing sections were appended to an older config.toml, keys the file already had
+  were added a second time ("duplicate key")
+- `scripts/screenshot-demo.sh`: clean demo environment for screenshots (own home folder with demo
+  SSH hosts, demo project and history – nothing of your own is shown or changed)
+- `DAMAST_PROMPT_HOST` replaces user@host in the prompt styles, `DAMAST_WINDOW_SIZE` sets the size
+  of a new window (both used by the demo script)
+- The demo script starts everything in English (LC_ALL=C.UTF-8), also git and ls output
+- The demo script uses the real path of the demo folder, so new panes show "~" instead of
+  /var/home/<user>/… on Bazzite and Silverblue
+
 ## 0.11.2
 
 - Examples use a "Production" group instead of customers (hooks template, AI blocked groups,

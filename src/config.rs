@@ -366,8 +366,21 @@ pub fn ensure_exists() {
                 .find("\n# ---")
                 .map(|i| from + start.len() + i)
                 .unwrap_or(template.len());
+            // Leave out keys the file already has (otherwise TOML reports a duplicate key)
+            let has_key = |line: &str| {
+                let line = line.trim_start();
+                !line.starts_with('#')
+                    && line.split_once('=').is_some_and(|(k, _)| {
+                        let k = k.trim();
+                        text.lines().any(|l| {
+                            let l = l.trim_start();
+                            !l.starts_with('#') && l.split_once('=').is_some_and(|(lk, _)| lk.trim() == k)
+                        })
+                    })
+            };
+            let section: Vec<&str> = template[from..to].trim_end().lines().filter(|l| !has_key(l)).collect();
             updated.push_str("\n\n");
-            updated.push_str(template[from..to].trim_end());
+            updated.push_str(&section.join("\n"));
         }
         updated.push('\n');
         if updated.trim_end() != text.trim_end() {

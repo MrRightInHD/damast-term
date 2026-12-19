@@ -108,7 +108,9 @@ _damast_git_branch() {
 
 # Prompt styles. Colors are the 16 base colors, so they match the theme.
 _damast_build_prompt() {
-  local ec=$_damast_status s="" b
+  local ec=$_damast_status s="" b who='\u@\h'
+  # DAMAST_PROMPT_HOST replaces user@host (e.g. for screenshots)
+  [[ -n $DAMAST_PROMPT_HOST ]] && who=$DAMAST_PROMPT_HOST
   _damast_git_branch
   b=$_damast_branch
   case $_damast_style in
@@ -118,7 +120,7 @@ _damast_build_prompt() {
       if (( ec )); then
         s+='\[\e[97;41m\] ✗ '$ec' \[\e[31;44m\]'"$pl"
       fi
-      s+='\[\e[30;44m\] \u@\h \[\e[34;100m\]'"$pl"'\[\e[97;100m\] \w '
+      s+='\[\e[30;44m\] '"$who"' \[\e[34;100m\]'"$pl"'\[\e[97;100m\] \w '
       if [[ -n $b ]]; then
         s+='\[\e[90;45m\]'"$pl"'\[\e[30;45m\] '"$git"' '"$b"' \[\e[35;49m\]'"$pl"
       else
@@ -138,19 +140,19 @@ _damast_build_prompt() {
       s+=' '
       ;;
     classic)
-      s='[\[\e[32m\]\u@\h\[\e[0m\] \[\e[34m\]\W\[\e[0m\]'
+      s='[\[\e[32m\]'"$who"'\[\e[0m\] \[\e[34m\]\W\[\e[0m\]'
       [[ -n $b ]] && s+=' \[\e[35m\]('"$b"')\[\e[0m\]'
       if (( ec )); then s+=']\[\e[31m\]\$\[\e[0m\] '; else s+=']\$ '; fi
       ;;
     twoline)
-      s='\[\e[90m\]┌─[\[\e[32m\]\u@\h\[\e[90m\]]─[\[\e[1;34m\]\w\[\e[0;90m\]]'
+      s='\[\e[90m\]┌─[\[\e[32m\]'"$who"'\[\e[90m\]]─[\[\e[1;34m\]\w\[\e[0;90m\]]'
       [[ -n $b ]] && s+='─[\[\e[35m\]'$'\xee\x82\xa0'' '"$b"'\[\e[90m\]]'
       (( ec )) && s+='─[\[\e[31m\]✗ '$ec'\[\e[90m\]]'
       if (( ec )); then s+='\n\[\e[90m\]└─\[\e[31m\]▶\[\e[0m\] '; else s+='\n\[\e[90m\]└─\[\e[32m\]▶\[\e[0m\] '; fi
       ;;
   esac
   # Window/tab title: user@host: folder
-  PS1='\[\e]0;\u@\h: \w\a\]'$s
+  PS1='\[\e]0;'"$who"': \w\a\]'$s
 }
 
 # Runs last before every prompt: apply the style and mark the prompt

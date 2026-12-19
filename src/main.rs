@@ -564,7 +564,7 @@ impl App {
     fn open_window(&mut self) -> Task<Message> {
         let dropdown = self.is_dropdown();
         let settings = window::Settings {
-            size: if dropdown { self.dropdown_size() } else { Size::new(1000.0, 650.0) },
+            size: if dropdown { self.dropdown_size() } else { initial_window_size() },
             min_size: Some(Size::new(360.0, 200.0)),
             transparent: true,
             blur: self.config.blur,
@@ -2511,6 +2511,17 @@ fn command_message(command: &str, exit: i32, duration: Duration) -> (String, Str
     } else {
         (trf!("✗ Error {exit} after {time}", "✗ Fehler {exit} nach {time}"), short, "dialog-error")
     }
+}
+
+/// Size of a new normal window. DAMAST_WINDOW_SIZE=1400x860 sets it (e.g. for screenshots).
+fn initial_window_size() -> Size {
+    std::env::var("DAMAST_WINDOW_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.trim().split_once(['x', 'X'])?;
+            Some(Size::new(w.trim().parse::<f32>().ok()?.max(360.0), h.trim().parse::<f32>().ok()?.max(200.0)))
+        })
+        .unwrap_or(Size::new(1000.0, 650.0))
 }
 
 /// Desktop notification via notify-send (KDE, GNOME ...), if available.

@@ -13,7 +13,7 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 > Status: early development (v0.11), used daily on Bazzite (KDE Plasma, Wayland).
 > Linux first, other platforms later.
 
-<!-- Screenshots go here -->
+![Damast: command blocks, splits, suggestions](docs/screenshots/main.png)
 
 ## Installing
 
@@ -160,6 +160,17 @@ Removes the program, icon and start menu entry. Your settings in `~/.config/dama
   turn a description into a command. The AI never runs anything, only what you select is sent,
   secrets are masked, API keys live in KWallet / Secret Service.
 
+<table>
+  <tr>
+    <td><img src="docs/screenshots/palette.png" alt="Command palette"></td>
+    <td><img src="docs/screenshots/ssh.png" alt="SSH manager"></td>
+  </tr>
+  <tr>
+    <td align="center">Command palette (Ctrl+Shift+P)</td>
+    <td align="center">SSH manager (Ctrl+Shift+H)</td>
+  </tr>
+</table>
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
@@ -254,6 +265,8 @@ command = '(^|\s)(rm\s+-rf|reboot|shutdown)'
 
 ## Images
 
+![fastfetch with an image logo in Damast](docs/screenshots/images.png)
+
 Programs can show images in Damast using the Kitty graphics protocol, Sixel or the iTerm2
 inline image format. Damast answers the usual detection queries, so most tools pick a protocol
 on their own. Images are part of the text: they scroll with it and disappear with `clear`.
@@ -269,6 +282,8 @@ Images use at most `image_memory_mb` (default 256 MB) per pane; the oldest ones 
 Not supported yet: Kitty animation frames and Unicode placeholders (used by some tools inside tmux).
 
 ## AI assistance
+
+![The AI explains a failed command](docs/screenshots/ai.png)
 
 | What | How |
 |---|---|
@@ -356,6 +371,9 @@ cargo run            # start a development build
 cargo test           # run the tests
 DAMAST_DEBUG=1 cargo run   # with diagnostic output on stderr
 ```
+
+For screenshots, `scripts/screenshot-demo.sh` starts Damast in a clean demo environment
+(`~/damast-demo`: demo SSH hosts, a demo project, no personal data).
 
 ## Known limitations
 
