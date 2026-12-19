@@ -9,7 +9,8 @@ together in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.4). Linux first, other platforms later.
+> Status: early development (v0.9), used daily on Bazzite (KDE Plasma, Wayland).
+> Linux first, other platforms later.
 
 ## Features
 
@@ -133,6 +134,9 @@ commented, disabled examples and is only readable by you (`chmod 600`). Changes 
 | `cd` | Changed into a directory | `dir` (wildcards, `~`) |
 | `before` | Enter on a typed command | `command` (regex), `host`, `group` |
 
+Every hook can have `except` (regex): if it matches the command, line, host or directory, the hook
+does not fire, e.g. `except = '^(ssh|htop|nano|less)\b'` for long-running interactive programs.
+
 Actions: `run` (shell command with `DAMAST_*` variables), `type` (text typed into the terminal, after
 login for SSH), `notify`, `push` (`pushover`, `gotify`, `ntfy`, `webhook`), `highlight`, `tab_color`,
 `confirm` (for `before`: J runs, N/Enter/Esc cancels). Placeholders: `{command} {exit} {duration}
@@ -227,6 +231,10 @@ chmod 600 ~/.ssh/key
 
 ## Roadmap
 
+- ~~v0.1 Single terminal~~ done
+- ~~v0.2 Tabs, splits, sync input~~ done
+- ~~v0.3 Themes and configuration~~ done
+- ~~v0.4 Shell integration (command blocks, highlighting, suggestions)~~ done
 - ~~v0.5 SSH manager based on `~/.ssh/config`~~ done
 - ~~v0.6 Command palette, search, notifications, session restore~~ done
 - ~~v0.7 Drop-down mode~~ done

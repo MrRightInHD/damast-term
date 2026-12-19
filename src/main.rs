@@ -1048,7 +1048,11 @@ impl App {
     fn ssh_info(&self, id: u64) -> Option<(String, Color)> {
         let host = self.ssh_active.get(&id)?;
         let name = self.ssh_meta.hosts.get(host).and_then(|m| m.color.as_deref());
-        let color = sshpanel::color_of(name, &self.theme).unwrap_or_else(|| to_iced(self.theme.accent));
+        // Farbe aus einem Hook geht vor der Farbe aus dem SSH-Fenster (Tab, Rahmen und Schild gleich)
+        let color = self
+            .hook_color(id)
+            .or_else(|| sshpanel::color_of(name, &self.theme))
+            .unwrap_or_else(|| to_iced(self.theme.accent));
         Some((host.clone(), color))
     }
 

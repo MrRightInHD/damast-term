@@ -75,6 +75,8 @@ struct HookDef {
     min_seconds: Option<u64>,
     pattern: Option<String>,
     dir: Option<String>,
+    /// Ausnahme: passt dieses Muster, greift der Hook nicht (Befehl, Zeile, Host oder Ordner)
+    except: Option<String>,
     // Aktionen
     run: Option<String>,
     #[serde(rename = "type")]
@@ -169,6 +171,7 @@ pub struct Hook {
     def: HookDef,
     command: Option<Regex>,
     pattern: Option<Regex>,
+    except: Option<Regex>,
 }
 
 impl Hook {
@@ -199,6 +202,18 @@ impl Hook {
         let def = &self.def;
         if !def.enabled {
             return false;
+        }
+        // Ausnahme gegen das, worum es beim Auslöser geht
+        if let Some(except) = &self.except {
+            let subject = match def.on {
+                Trigger::Finished => ctx.command.as_str(),
+                Trigger::Output | Trigger::Before => ctx.line.as_str(),
+                Trigger::Ssh => ctx.host.as_deref().unwrap_or(""),
+                Trigger::Cd => ctx.dir.as_deref().unwrap_or(""),
+            };
+            if except.is_match(subject.trim()) {
+                return false;
+            }
         }
         if let Some(host) = &def.host
             && !ctx.host.as_deref().is_some_and(|h| glob(&host.to_lowercase(), &h.to_lowercase()))
@@ -360,6 +375,7 @@ impl Hooks {
             };
             let command = regex(&def.command, "command")?;
             let pattern = regex(&def.pattern, "pattern")?;
+            let except = regex(&def.except, "except")?;
             let missing = match def.on {
                 Trigger::Output if pattern.is_none() => Some("pattern"),
                 Trigger::Before if command.is_none() => Some("command"),
@@ -376,7 +392,7 @@ impl Hooks {
                     }
                 }
             }
-            hooks.push(Hook { def, command, pattern });
+            hooks.push(Hook { def, command, pattern, except });
         }
         self.hooks = hooks;
         self.push = file.push;
@@ -630,6 +646,7 @@ const TEMPLATE: &str = r##"# Damast-Hooks: "wenn X passiert, mach Y".
 #   "output"    Text in der Ausgabe                Bedingung:   pattern (regulärer Ausdruck)
 #   "cd"        In einen Ordner gewechselt         Bedingung:   dir (mit * und ?)
 #   "before"    Vor dem Ausführen (Enter)          Bedingungen: command (regulärer Ausdruck), host, group
+#   Bei allen:  except = Muster für Ausnahmen (Befehl, Zeile, Host bzw. Ordner), z. B. '^(ssh|htop)\b'
 #
 # Aktionen:
 #   run       = Befehl auf diesem Rechner (sh -c). Variablen: DAMAST_HOOK, DAMAST_COMMAND,
@@ -687,6 +704,8 @@ enabled = false
 on = "finished"
 exit = "error"
 min_seconds = 60
+# Interaktive Programme laufen absichtlich lange: nicht melden
+except = '^(sudo\s+)?(ssh|htop|top|btop|nano|vim?|nvim|less|more|man|watch|tail\s+-f|journalctl\s+-f)\b'
 push = "pushover"
 message = "✗ {command} (Fehler {exit} nach {duration})"
 
@@ -750,7 +769,7 @@ mod tests {
         let mut hooks = Hooks::empty();
         for def in file.hooks {
             let command = def.command.as_ref().map(|c| Regex::new(c).unwrap());
-            hooks.hooks.push(Hook { def, command, pattern: None });
+            hooks.hooks.push(Hook { def, command, pattern: None, except: None });
         }
         let ctx =
             Context { line: "root@srv:~# rm -rf /tmp/x".into(), group: Some("kunden".into()), ..Default::default() };
@@ -762,5 +781,23 @@ mod tests {
         let quick = Context { exit: Some(1), duration: Some(Duration::from_secs(1)), ..Default::default() };
         assert!(hooks.matching(Trigger::Finished, &quick).is_empty());
         assert_eq!(done.fill("{exit}/{duration}"), "1/9 s");
+        // Ausnahme
+        let mut hooks = Hooks::empty();
+        let file: HookFile =
+            toml::from_str("[[hook]]\nname = \"f\"\non = \"finished\"\nmin_seconds = 1\nexcept = '^(ssh|htop)\\b'\n")
+                .unwrap();
+        for def in file.hooks {
+            let except = def.except.as_ref().map(|c| Regex::new(c).unwrap());
+            hooks.hooks.push(Hook { def, command: None, pattern: None, except });
+        }
+        let ssh =
+            Context { command: "ssh proxmox".into(), duration: Some(Duration::from_secs(90)), ..Default::default() };
+        assert!(hooks.matching(Trigger::Finished, &ssh).is_empty());
+        let update = Context {
+            command: "rpm-ostree upgrade".into(),
+            duration: Some(Duration::from_secs(90)),
+            ..Default::default()
+        };
+        assert_eq!(hooks.matching(Trigger::Finished, &update), vec![0]);
     }
 }

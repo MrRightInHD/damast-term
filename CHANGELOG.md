@@ -8,6 +8,13 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.9.2
+
+- Hooks: neue Bedingung `except` (Ausnahmen), z. B. damit „Befehl fertig“ nicht beim Beenden von
+  ssh, htop, nano, less usw. auslöst
+- Tabfarbe aus einem Hook gilt jetzt auch für Rahmen und „SSH · Host“-Schild (vorher nur der Strich am Tab)
+- README: Status und Roadmap aktualisiert
+
 ## 0.9.1
 
 - Icon „aus der Schmiede“: Damast-Stahl mit glühendem >_ (SVG und PNG 16–512 in assets/icon)
