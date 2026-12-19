@@ -12,6 +12,7 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
 
 - Palette, theme picker and SSH window: the scrollbar now sits next to the list instead of
   covering the shortcut chips on the right
+- README: the introduction now names which ideas come from which terminal
 
 ## 0.11.0
 

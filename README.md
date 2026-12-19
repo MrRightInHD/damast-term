@@ -2,9 +2,10 @@
 
 A terminal that combines the best of many terminals in one.
 
-Like Damascus steel, forged from many layers into a single blade: Damast takes the features
-people love in kitty, WezTerm, Warp, iTerm2, Konsole, tmux, Guake and others and brings them
-together in one fast, native application.
+Like Damascus steel, forged from many layers into a single blade: Damast brings together ideas
+people love from other terminals – command blocks, suggestions and AI help like Warp, inline images
+like kitty and iTerm2, splits and synchronized input like tmux, triggers like iTerm2 (hooks),
+an SSH manager, and a Guake-style drop-down – in one fast, native application.
 
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
