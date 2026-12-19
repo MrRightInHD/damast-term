@@ -15,6 +15,7 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
 - README: new step-by-step installation for Fedora, Ubuntu/Debian, Arch and immutable systems
   (Bazzite, Silverblue) with update and uninstall; only Rust, git and a C compiler are needed
 - README: English palette names in the drop-down section, "Y runs" for hook confirmations
+- README: installation moved to the top, "Building" became "Development"
 
 ## 0.11.1
 

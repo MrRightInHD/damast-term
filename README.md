@@ -13,6 +13,100 @@ for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated use
 > Status: early development (v0.11), used daily on Bazzite (KDE Plasma, Wayland).
 > Linux first, other platforms later.
 
+<!-- Screenshots go here -->
+
+## Installing
+
+There are no prebuilt downloads yet, so Damast is built from source. That takes a few minutes
+the first time. Everything installs for your user only (`~/.local`), no root needed for Damast itself.
+
+### 1. Tools
+
+You need Rust, git and a C compiler. No other development packages are required.
+
+Fedora:
+
+```bash
+sudo dnf install gcc git
+```
+
+Ubuntu / Debian:
+
+```bash
+sudo apt install build-essential git curl
+```
+
+Arch:
+
+```bash
+sudo pacman -S --needed base-devel git
+```
+
+Bazzite, Silverblue, Kinoite and other immutable systems: build inside a Distrobox and keep the
+host clean. Create the box once, then run all following commands except `damast install` in it:
+
+```bash
+distrobox create -n rust-dev -i registry.fedoraproject.org/fedora-toolbox:latest
+distrobox enter rust-dev
+sudo dnf install gcc git
+```
+
+Then install Rust (all systems, see [rustup.rs](https://rustup.rs)):
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source ~/.cargo/env
+```
+
+### 2. Download and build
+
+```bash
+git clone https://github.com/MrRightInHD/damast-term.git
+cd damast-term
+cargo build --release
+```
+
+### 3. Install
+
+```bash
+./target/release/damast install
+```
+
+This copies the program to `~/.local/bin`, adds the icon and a start menu entry.
+On immutable systems run this step on the host (not in the Distrobox), so Damast starts your
+normal system shell:
+
+```bash
+~/damast-term/target/release/damast install
+```
+
+Damast is now in your start menu. Settings live in `~/.config/damast/config.toml`
+(Ctrl+Shift+P → "Open settings").
+
+### Update
+
+```bash
+cd damast-term
+git pull
+cargo build --release
+./target/release/damast install     # on immutable systems: on the host
+```
+
+Close Damast before installing, then start it again.
+
+### Uninstall
+
+```bash
+damast uninstall
+```
+
+Removes the program, icon and start menu entry. Your settings in `~/.config/damast` stay.
+
+### Optional
+
+- Local AI help: see [AI assistance](#ai-assistance) for setting up Ollama.
+- Drop-down terminal on KDE: see [Drop-down mode](#drop-down-mode).
+
 ## Features
 
 - Tabs: rename by double click, reorder by dragging, close with middle click
@@ -230,98 +324,6 @@ Privacy rules:
   "AI: set API key"). `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` take precedence if set.
   Ollama needs no key. Note: a Claude or ChatGPT chat subscription does not include API access.
 
-## Installing
-
-There are no prebuilt downloads yet, so Damast is built from source. That takes a few minutes
-the first time. Everything installs for your user only (`~/.local`), no root needed for Damast itself.
-
-### 1. Tools
-
-You need Rust, git and a C compiler. No other development packages are required.
-
-Fedora:
-
-```bash
-sudo dnf install gcc git
-```
-
-Ubuntu / Debian:
-
-```bash
-sudo apt install build-essential git curl
-```
-
-Arch:
-
-```bash
-sudo pacman -S --needed base-devel git
-```
-
-Bazzite, Silverblue, Kinoite and other immutable systems: build inside a Distrobox and keep the
-host clean. Create the box once, then run all following commands except `damast install` in it:
-
-```bash
-distrobox create -n rust-dev -i registry.fedoraproject.org/fedora-toolbox:latest
-distrobox enter rust-dev
-sudo dnf install gcc git
-```
-
-Then install Rust (all systems, see [rustup.rs](https://rustup.rs)):
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source ~/.cargo/env
-```
-
-### 2. Download and build
-
-```bash
-git clone https://github.com/MrRightInHD/damast-term.git
-cd damast-term
-cargo build --release
-```
-
-### 3. Install
-
-```bash
-./target/release/damast install
-```
-
-This copies the program to `~/.local/bin`, adds the icon and a start menu entry.
-On immutable systems run this step on the host (not in the Distrobox), so Damast starts your
-normal system shell:
-
-```bash
-~/damast-term/target/release/damast install
-```
-
-Damast is now in your start menu. Settings live in `~/.config/damast/config.toml`
-(Ctrl+Shift+P → "Open settings").
-
-### Update
-
-```bash
-cd damast-term
-git pull
-cargo build --release
-./target/release/damast install     # on immutable systems: on the host
-```
-
-Close Damast before installing, then start it again.
-
-### Uninstall
-
-```bash
-damast uninstall
-```
-
-Removes the program, icon and start menu entry. Your settings in `~/.config/damast` stay.
-
-### Optional
-
-- Local AI help: see [AI assistance](#ai-assistance) for setting up Ollama.
-- Drop-down terminal on KDE: see [Drop-down mode](#drop-down-mode).
-
 ## Drop-down mode
 
 `damast --toggle` shows or hides the drop-down terminal and starts it if needed.
@@ -345,13 +347,14 @@ Inside a Distrobox the launcher uses `distrobox-enter`, so KDE can start the bin
 The launcher points to the binary you ran the setup from: for daily use, run the setup from a
 release build (`cargo build --release`, then `target/release/damast`).
 
-## Building
+## Development
 
 Requires Rust (stable) and a C compiler (see [Installing](#installing)).
 
 ```bash
-cargo run            # start in development mode
-cargo build --release
+cargo run            # start a development build
+cargo test           # run the tests
+DAMAST_DEBUG=1 cargo run   # with diagnostic output on stderr
 ```
 
 ## Known limitations
