@@ -14,7 +14,7 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
 - "About Damast" in the command palette: version, license, author, link to GitHub (opens the
   browser) and the main building blocks with their licenses
 - `damast --help` shows license and repository
-- README: license section, credits for iced and alacritty_terminal
+- README: license section, credits for iced and alacritty_terminal, status and roadmap updated
 
 ## 0.11.3
 

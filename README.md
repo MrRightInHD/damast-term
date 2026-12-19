@@ -10,7 +10,7 @@ an SSH manager, and a Guake-style drop-down – in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.11), used daily on Bazzite (KDE Plasma, Wayland).
+> Status: early development (v0.12), used daily on Bazzite (KDE Plasma, Wayland).
 > Linux first, other platforms later.
 
 ![Damast: command blocks, splits, suggestions](docs/screenshots/main.png)
@@ -406,7 +406,10 @@ chmod 600 ~/.ssh/key
 - ~~v0.9 Hooks~~ done
 - ~~v0.10 AI assistance (Ollama, Claude, OpenAI)~~ done
 - ~~v0.11 English UI, German as an option (follows the system language)~~ done
-- Stabilization, then a public Linux beta
+- ~~v0.12 Release preparation (license, About, screenshots, install guide)~~ done
+- v0.13 Stabilization: bug fixes from daily use, no new features
+- v0.14 Public Linux beta: automatic builds, prebuilt downloads
+- Later: other platforms (macOS, Windows), with help from testers
 
 ## License
 
