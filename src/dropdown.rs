@@ -202,7 +202,7 @@ pub fn setup_kde(position: (i32, i32), size: (u32, u32)) -> Result<String, Strin
     let _ = std::fs::create_dir_all(desktop.parent().unwrap_or(Path::new(".")));
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Damast Drop-down\nComment=Drop-down-Terminal ein- und ausblenden\n\
-         Exec={}\nIcon=utilities-terminal\nTerminal=false\nCategories=System;TerminalEmulator;\n",
+         Exec={}\nIcon=damast\nTerminal=false\nCategories=System;TerminalEmulator;\n",
         launch_command("--toggle")
     );
     std::fs::write(&desktop, entry).map_err(|e| format!("Starter nicht geschrieben: {e}"))?;
@@ -345,7 +345,7 @@ pub fn toggle_autostart() -> Result<bool, String> {
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=Damast Drop-down\nComment=Drop-down-Terminal im Hintergrund bereithalten\n\
-         Exec={}\nIcon=utilities-terminal\nTerminal=false\nX-KDE-autostart-phase=2\n",
+         Exec={}\nIcon=damast\nTerminal=false\nX-KDE-autostart-phase=2\n",
         launch_command("--dropdown --hidden")
     );
     std::fs::write(&path, entry).map_err(|e| format!("Autostart nicht angelegt: {e}"))?;

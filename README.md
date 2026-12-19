@@ -162,6 +162,18 @@ chafa -f kitty picture.png             # or -f sixels
 Images use at most `image_memory_mb` (default 256 MB) per pane; the oldest ones are dropped first.
 Not supported yet: Kitty animation frames and Unicode placeholders (used by some tools inside tmux).
 
+## Installing
+
+Build a release and install it for your user (no root needed):
+
+```
+cargo build --release
+./target/release/damast install     # ~/.local/bin, icon, start menu entry
+```
+
+`damast uninstall` removes it again (your settings in `~/.config/damast` stay).
+Run `install` outside of a Distrobox if Damast should start your normal system shell.
+
 ## Drop-down mode
 
 `damast --toggle` shows or hides the drop-down terminal and starts it if needed.

@@ -8,6 +8,7 @@ mod highlight;
 mod history;
 mod hooks;
 mod input;
+mod install;
 mod palette;
 mod picker;
 mod search;
@@ -71,6 +72,13 @@ fn main() -> iced::Result {
     if args.first().is_some_and(|a| a == "show") {
         std::process::exit(show::run(&args[1..]));
     }
+    // Für den Benutzer einrichten bzw. entfernen (Programm, Icon, Startmenü)
+    if args.first().is_some_and(|a| a == "install") {
+        std::process::exit(install::install());
+    }
+    if args.first().is_some_and(|a| a == "uninstall") {
+        std::process::exit(install::uninstall());
+    }
     if has("--version") || has("-V") {
         println!("Damast {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -79,7 +87,9 @@ fn main() -> iced::Result {
         println!(
             "Damast {}\n\n  damast               normales Fenster\n  damast --dropdown    Drop-down-Instanz starten\n  \
              damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
-             Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen",
+             Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen\n  \
+             damast install       Programm, Icon und Startmenü-Eintrag einrichten\n  \
+             damast uninstall     wieder entfernen",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -519,6 +529,7 @@ impl App {
             transparent: true,
             blur: self.config.blur,
             decorations: !dropdown,
+            icon: window::icon::from_file_data(install::WINDOW_ICON, None).ok(),
             #[cfg(target_os = "linux")]
             platform_specific: window::settings::PlatformSpecific {
                 application_id: if dropdown { dropdown::APP_ID } else { "damast" }.to_string(),

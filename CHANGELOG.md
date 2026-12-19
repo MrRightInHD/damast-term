@@ -8,6 +8,13 @@ Versionsregel: MAJOR.FEATURE.FIX (neue Funktion = mittlere Zahl, Fehlerbehebung 
   ext-background-effect-v1 an, iced/winit kennen nur das ältere org_kde_kwin_blur.
   Wird nachgerüstet, sobald die Bibliotheken es unterstützen.
 
+## 0.9.1
+
+- Icon „aus der Schmiede“: Damast-Stahl mit glühendem >_ (SVG und PNG 16–512 in assets/icon)
+- `damast install` richtet Programm (~/.local/bin), Icon und Startmenü-Eintrag ein,
+  `damast uninstall` entfernt sie wieder. Startmenü-Eintrag mit Aktion „Drop-down ein-/ausblenden“.
+- Fenster-Icon gesetzt, Drop-down-Starter und Autostart nutzen das Damast-Icon
+
 ## 0.9.0
 
 - Hooks in ~/.config/damast/hooks.toml („wenn X, dann Y“), Änderungen wirken sofort, Fehler mit Hinweis
