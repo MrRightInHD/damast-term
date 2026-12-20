@@ -184,6 +184,8 @@ pub enum Message {
     CloseTab(usize),
     TabPressed(usize),
     TabHovered(Option<usize>),
+    TabBarScroll(mouse::ScrollDelta),
+    WindowResized(Size),
     MouseReleased,
     StartRename(usize),
     RenameChanged(String),
@@ -216,6 +218,8 @@ pub enum Message {
     // Window and drop-down
     WindowOpened(window::Id),
     WindowClosed(window::Id),
+    /// Close button of the window (asks first when something still runs)
+    CloseRequested(window::Id),
     MonitorSize(Option<Size>),
     /// Command via the control socket (damast --toggle)
     Remote(String),
@@ -292,6 +296,10 @@ impl Tab {
     }
 }
 
+/// Smallest pane a split may create
+const MIN_PANE_COLUMNS: usize = 24;
+const MIN_PANE_LINES: usize = 5;
+
 struct App {
     sender: Option<UnboundedSender<PtyEvent>>,
     terminals: HashMap<u64, Terminal>,
@@ -315,6 +323,9 @@ struct App {
     window_focused: bool,
 
     hovered_tab: Option<usize>,
+    window_width: f32,
+    /// Accumulated wheel movement for switching tabs (touchpads send small steps)
+    tab_scroll: f32,
     dragging_tab: Option<usize>,
     renaming: Option<(usize, String)>,
     picker: Option<Picker>,
@@ -374,10 +385,15 @@ struct App {
 }
 
 struct PendingConfirm {
-    terminal: u64,
     text: String,
-    hooks: Vec<usize>,
-    context: hooks::Context,
+    action: ConfirmAction,
+}
+
+enum ConfirmAction {
+    /// "before" hook: Enter goes through on yes
+    Hook { terminal: u64, hooks: Vec<usize>, context: hooks::Context },
+    /// Window close button while something still runs
+    CloseWindow(window::Id),
 }
 
 /// Font names must be valid for the whole runtime.
@@ -408,6 +424,8 @@ impl App {
             history: History::load(&shell::state_dir()),
             window_focused: true,
             hovered_tab: None,
+            window_width: initial_window_size().width,
+            tab_scroll: 0.0,
             dragging_tab: None,
             renaming: None,
             picker: None,
@@ -575,9 +593,12 @@ impl App {
 
     fn open_window(&mut self) -> Task<Message> {
         let dropdown = self.is_dropdown();
+        let size = if dropdown { self.dropdown_size() } else { initial_window_size() };
+        let settings_width = size.width;
         let settings = window::Settings {
-            size: if dropdown { self.dropdown_size() } else { initial_window_size() },
+            size,
             min_size: Some(Size::new(360.0, 200.0)),
+            exit_on_close_request: false,
             transparent: true,
             blur: self.config.blur,
             decorations: !dropdown,
@@ -591,6 +612,7 @@ impl App {
         };
         debug_log!("open window: {:?}, drop-down: {dropdown}", settings.size);
         let (id, open) = window::open(settings);
+        self.window_width = settings_width;
         self.window = Some(id);
         self.opened_at = std::time::Instant::now();
         open.map(Message::WindowOpened)
@@ -1238,6 +1260,29 @@ impl App {
     }
 
     fn split_with(&mut self, axis: Axis, command: Option<(String, Vec<String>)>) -> Option<u64> {
+        // Tiny panes garble the prompt and look like typing goes nowhere: keep a minimum size
+        if let Some(size) = self
+            .tabs
+            .get(self.active)
+            .and_then(Tab::focused_terminal)
+            .and_then(|id| self.terminals.get(&id))
+            .map(Terminal::size)
+        {
+            let too_small = match axis {
+                Axis::Vertical => size.columns / 2 < MIN_PANE_COLUMNS,
+                Axis::Horizontal => size.lines / 2 < MIN_PANE_LINES,
+            };
+            if too_small {
+                self.banner = Some(
+                    tr!(
+                        "Not enough room for another split here. Close a pane or make the window larger.",
+                        "Hier ist kein Platz für eine weitere Teilung. Schließ einen Bereich oder mach das Fenster größer."
+                    )
+                    .to_string(),
+                );
+                return None;
+            }
+        }
         let cwd = self.active_dir();
         let id = self.spawn_command(cwd, command)?;
         let Some(tab) = self.tabs.get_mut(self.active) else {
@@ -1391,6 +1436,15 @@ impl App {
         }
     }
 
+    /// What still runs in the panes of all tabs ("ssh pve-01", "htop", …).
+    fn running_programs(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .flat_map(|tab| tab.terminal_ids())
+            .filter_map(|id| self.terminals.get(&id).and_then(Terminal::running_program))
+            .collect()
+    }
+
     /// All sessions that receive input: with sync all in the tab.
     fn input_targets(&self, id: u64) -> Vec<u64> {
         match self.tabs.iter().find(|t| t.pane_of(id).is_some()) {
@@ -1402,7 +1456,17 @@ impl App {
     // --- Messages ------------------------------------------------------------
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let task = self.handle_message(message);
+        let before = (self.active, self.tabs.len(), self.window_width as i32);
+        let mut task = self.handle_message(message);
+        // Keep the active tab visible in the tab bar
+        // (not while dragging a tab: the strip would move under the mouse)
+        if before != (self.active, self.tabs.len(), self.window_width as i32) && self.dragging_tab.is_none() {
+            let x = tabbar::scroll_offset(self.active, self.tabs.len(), self.window_width);
+            task = task.chain(iced::widget::operation::scroll_to(
+                tabbar::SCROLL_ID,
+                iced::widget::scrollable::AbsoluteOffset { x: Some(x), y: None },
+            ));
+        }
         // What you can see needs no notice any more
         if let Some(tab) = self.tabs.get_mut(self.active) {
             tab.badge = None;
@@ -1531,7 +1595,10 @@ impl App {
                 match matching.first().and_then(|i| self.hooks.hooks.get(*i)) {
                     Some(hook) => {
                         let text = hook.confirm_text(&ctx);
-                        self.confirm = Some(PendingConfirm { terminal: id, text, hooks: matching, context: ctx });
+                        self.confirm = Some(PendingConfirm {
+                            text,
+                            action: ConfirmAction::Hook { terminal: id, hooks: matching, context: ctx },
+                        });
                     }
                     None => return self.update(Message::Input(id, b"\r".to_vec())),
                 }
@@ -1540,11 +1607,46 @@ impl App {
                 if let Some(pending) = self.confirm.take()
                     && yes
                 {
-                    for index in &pending.hooks {
-                        self.hooks.run_side_effects(*index, &pending.context);
+                    match pending.action {
+                        ConfirmAction::Hook { terminal, hooks, context } => {
+                            for index in &hooks {
+                                self.hooks.run_side_effects(*index, &context);
+                            }
+                            return self.update(Message::Input(terminal, b"\r".to_vec()));
+                        }
+                        ConfirmAction::CloseWindow(id) => return window::close(id),
                     }
-                    return self.update(Message::Input(pending.terminal, b"\r".to_vec()));
                 }
+            }
+            Message::CloseRequested(id) => {
+                let running = self.running_programs();
+                let ask = match self.config.confirm_close.as_str() {
+                    "never" => false,
+                    "always" => true,
+                    _ => !running.is_empty(),
+                };
+                if !ask || self.is_dropdown() {
+                    return window::close(id);
+                }
+                let text = if running.is_empty() {
+                    tr!("Close Damast?", "Damast schließen?").to_string()
+                } else {
+                    let count = running.len();
+                    let mut names: Vec<String> = running.into_iter().take(4).collect();
+                    if count > 4 {
+                        names.push("…".to_string());
+                    }
+                    let title = if count == 1 {
+                        tr!("Something is still running in 1 pane. Close anyway?", "In 1 Bereich läuft noch etwas. Trotzdem schließen?").to_string()
+                    } else {
+                        trf!(
+                            "Something is still running in {count} panes. Close anyway?",
+                            "In {count} Bereichen läuft noch etwas. Trotzdem schließen?"
+                        )
+                    };
+                    format!("{title}\n{}", names.join(", "))
+                };
+                self.confirm = Some(PendingConfirm { text, action: ConfirmAction::CloseWindow(id) });
             }
             Message::Input(id, bytes) => {
                 self.blink_on = true;
@@ -1596,6 +1698,21 @@ impl App {
                 }
             }
             Message::MouseReleased => self.dragging_tab = None,
+            Message::WindowResized(size) => self.window_width = size.width,
+            Message::TabBarScroll(delta) => {
+                let step = match delta {
+                    mouse::ScrollDelta::Lines { x, y } => if y != 0.0 { y } else { x },
+                    mouse::ScrollDelta::Pixels { x, y } => (if y != 0.0 { y } else { x }) / 40.0,
+                };
+                self.tab_scroll += step;
+                if self.tab_scroll.abs() >= 1.0 && self.tabs.len() > 1 {
+                    let n = self.tabs.len() as i64;
+                    let dir = if self.tab_scroll > 0.0 { -1 } else { 1 };
+                    self.tab_scroll = 0.0;
+                    let next = (self.active as i64 + dir).rem_euclid(n) as usize;
+                    self.select_tab(next);
+                }
+            }
             Message::StartRename(index) => {
                 if let Some(tab) = self.tabs.get(index) {
                     let current = self.tab_label(tab);
@@ -2171,6 +2288,7 @@ impl App {
                 active: self.active,
                 hovered: self.hovered_tab,
                 renaming: self.renaming.as_ref().map(|(i, v)| (*i, v.as_str())),
+                window_width: self.window_width,
             },
             &self.theme,
         );
@@ -2221,6 +2339,7 @@ impl App {
             pane_grid::Content::new(content).style(|_| container::Style::default())
         })
         .spacing(SPLIT_WIDTH)
+        .min_size(120)
         .on_resize(8, Message::PaneResized)
         .style({
             let accent = to_iced(self.theme.accent);
@@ -2293,7 +2412,8 @@ impl App {
             return stack![main, palette::view(palette, &self.theme)].into();
         }
         if let Some(confirm) = &self.confirm {
-            return stack![main, confirm_view(&confirm.text, &self.theme)].into();
+            let closing = matches!(confirm.action, ConfirmAction::CloseWindow(_));
+            return stack![main, confirm_view(&confirm.text, closing, &self.theme)].into();
         }
         if self.about {
             return stack![main, about::view(&self.theme)].into();
@@ -2314,6 +2434,7 @@ impl App {
             event::listen_with(global_event),
             iced::time::every(Duration::from_secs(1)).map(|_| Message::CheckConfig),
             window::close_events().map(Message::WindowClosed),
+            window::close_requests().map(Message::CloseRequested),
         ];
         if self.is_dropdown() {
             subscriptions.push(Subscription::run(dropdown::listen));
@@ -2365,6 +2486,7 @@ fn global_event(event: iced::Event, _status: event::Status, _window: window::Id)
     }
     match event {
         iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::MouseReleased),
+        iced::Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
         iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),
         iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(false)),
         iced::Event::Keyboard(keyboard::Event::KeyPressed {
@@ -2415,7 +2537,7 @@ fn confirm_keys(event: iced::Event, _status: event::Status, _window: window::Id)
 }
 
 /// Window for the confirmation of a "before" hook.
-fn confirm_view<'a>(message: &'a str, theme: &'a Theme) -> Element<'a, Message> {
+fn confirm_view<'a>(message: &'a str, closing: bool, theme: &'a Theme) -> Element<'a, Message> {
     use iced::widget::{button, row};
     let fg = to_iced(theme.foreground);
     let warn = to_iced(theme.ansi[1]);
@@ -2448,13 +2570,17 @@ fn confirm_view<'a>(message: &'a str, theme: &'a Theme) -> Element<'a, Message> 
             },
         )
     };
-    content =
-        content.push(text(tr!("Y = run · N, Enter or Esc = cancel", "J = ausführen · N, Enter oder Esc = abbrechen")).font(widget::FONT).size(11).color(muted));
+    let (hint, ok) = if closing {
+        (tr!("Y = close · N, Enter or Esc = cancel", "J = schließen · N, Enter oder Esc = abbrechen"), tr!("Close", "Schließen"))
+    } else {
+        (tr!("Y = run · N, Enter or Esc = cancel", "J = ausführen · N, Enter oder Esc = abbrechen"), tr!("Run", "Ausführen"))
+    };
+    content = content.push(text(hint).font(widget::FONT).size(11).color(muted));
     content = content.push(
         row![
             iced::widget::Space::new().width(Length::Fill),
             styled(tr!("Cancel", "Abbrechen"), false, muted),
-            styled(tr!("Run", "Ausführen"), true, warn)
+            styled(ok, true, warn)
         ]
         .spacing(10),
     );

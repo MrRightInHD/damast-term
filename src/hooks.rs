@@ -241,7 +241,7 @@ impl Hook {
             Trigger::Cd => def
                 .dir
                 .as_ref()
-                .is_some_and(|pattern| ctx.dir.as_deref().is_some_and(|d| glob(&expand_home(pattern), d))),
+                .is_some_and(|pattern| ctx.dir.as_deref().is_some_and(|d| dir_matches(&expand_home(pattern), d))),
             Trigger::Before => self.command.as_ref().is_some_and(|re| re.is_match(&ctx.line)),
         }
     }
@@ -617,6 +617,27 @@ fn expand_home(path: &str) -> String {
         Some(rest) => dirs::home_dir().map(|h| h.join(rest).display().to_string()).unwrap_or_else(|| path.to_string()),
         None => path.to_string(),
     }
+}
+
+/// Folder condition. On some systems (Fedora Atomic, Bazzite) /home is a link to
+/// /var/home and the shell reports the real path: both spellings count.
+fn dir_matches(pattern: &str, dir: &str) -> bool {
+    glob(pattern, dir) || home_alias(dir).is_some_and(|alt| glob(pattern, &alt))
+}
+
+/// The same folder written below $HOME instead of the real home path (or the other way round).
+fn home_alias(dir: &str) -> Option<String> {
+    let home = dirs::home_dir()?;
+    let real = std::fs::canonicalize(&home).ok()?;
+    if real == home {
+        return None;
+    }
+    let (home, real) = (home.display().to_string(), real.display().to_string());
+    let swap = |from: &str, to: &str| {
+        let rest = dir.strip_prefix(from)?;
+        (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+    };
+    swap(&real, &home).or_else(|| swap(&home, &real))
 }
 
 /// Simple wildcards: * any number of characters, ? exactly one.

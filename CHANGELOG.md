@@ -8,6 +8,28 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.13.0
+
+Stabilization, findings from the test plan:
+
+- Tab bar: all tabs share one width and get narrower with many tabs; below a minimum width the
+  bar scrolls sideways and keeps the active tab in view. "+" is always visible. The mouse wheel
+  over the tab bar switches tabs
+- Dragging tabs no longer jumps back and forth between tabs of different widths
+- Splits have a minimum size (24 columns, 5 lines). Tiny panes garbled the prompt and made it look
+  as if typing went nowhere; instead a note says there is no room for another split
+- Closing the window asks first when something still runs (e.g. "Something is still running in
+  2 panes: ssh pve-01, htop"). New setting `confirm_close = "running"` (default), `"always"` or
+  `"never"`; older configs get the section added
+- SSH: a dim "Connecting to … " line right away and a 10 s connect timeout, so a wrong address
+  no longer shows an empty tab for minutes. The error line after a failed connection is now in
+  the selected language
+- SSH manager: PuTTY keys (.ppk) are no longer offered in the key list (ssh can't use them),
+  a note shows the puttygen command to convert them
+- Hooks with `dir`: work on systems where /home is a link to /var/home (Bazzite, Silverblue).
+  Folders are now shown as /home/… there, as the shell does
+- `damast show --help` follows the language setting
+
 ## 0.12.0
 
 - License: MIT OR Apache-2.0 (LICENSE-MIT, LICENSE-APACHE), author MrRightInHD

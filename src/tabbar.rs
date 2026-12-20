@@ -1,6 +1,7 @@
 //! The tab bar: flat, thin lines, accent on the active tab.
 
-use iced::widget::{Space, column, container, mouse_area, row, stack, text, text_input};
+use iced::widget::scrollable::{Direction, Scrollbar};
+use iced::widget::{Space, column, container, mouse_area, row, scrollable, stack, text, text_input};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
 use crate::Message;
@@ -9,7 +10,31 @@ use crate::widget::FONT;
 
 pub const RENAME_INPUT: &str = "tab-rename";
 const BAR_HEIGHT: f32 = 34.0;
-const MAX_LABEL: usize = 28;
+pub const SCROLL_ID: &str = "tab-scroll";
+const MIN_TAB: f32 = 120.0;
+const MAX_TAB: f32 = 240.0;
+const PLUS_WIDTH: f32 = 42.0;
+/// Approximate advance of one character at size 13
+const CHAR_WIDTH: f32 = 7.9;
+
+/// All tabs share one width: as wide as fits, between MIN_TAB and MAX_TAB.
+/// Equal widths also keep tab dragging calm.
+pub fn tab_width(count: usize, window_width: f32) -> f32 {
+    let room = (window_width - PLUS_WIDTH).max(MIN_TAB);
+    (room / count.max(1) as f32 - 1.0).clamp(MIN_TAB, MAX_TAB)
+}
+
+/// Horizontal scroll offset that keeps the active tab in view (centered when possible)
+pub fn scroll_offset(active: usize, count: usize, window_width: f32) -> f32 {
+    let width = tab_width(count, window_width) + 1.0;
+    let visible = (window_width - PLUS_WIDTH).max(MIN_TAB);
+    let total = width * count as f32;
+    if total <= visible {
+        return 0.0;
+    }
+    let centered = active as f32 * width - (visible - width) / 2.0;
+    centered.clamp(0.0, total - visible)
+}
 
 pub struct TabInfo {
     pub label: String,
@@ -40,11 +65,13 @@ pub struct BarState<'a> {
     pub active: usize,
     pub hovered: Option<usize>,
     pub renaming: Option<(usize, &'a str)>,
+    pub window_width: f32,
 }
 
-fn shorten(label: &str) -> String {
-    if label.chars().count() > MAX_LABEL {
-        let mut s: String = label.chars().take(MAX_LABEL - 1).collect();
+fn shorten(label: &str, max: usize) -> String {
+    let max = max.max(2);
+    if label.chars().count() > max {
+        let mut s: String = label.chars().take(max - 1).collect();
         s.push('…');
         s
     } else {
@@ -63,6 +90,8 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
     let hover_bg = Color { a: 0.5, ..background };
 
     let mut tabs = row![].height(Length::Fill).align_y(Alignment::Center);
+    let count = bar.tabs.len();
+    let tab_w = tab_width(count, bar.window_width);
 
     for (index, tab) in bar.tabs.iter().enumerate() {
         let is_active = index == bar.active;
@@ -75,10 +104,26 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
                 .on_submit(Message::RenameSubmit)
                 .font(FONT)
                 .size(13)
-                .width(160)
+                .width(Length::Fill)
                 .padding(Padding::from([2, 6]))
                 .into(),
-            _ => text(shorten(&tab.label)).font(FONT).size(13).color(if is_active { fg } else { muted }).into(),
+            _ => {
+                // Room for the label: tab minus padding, close button and chips
+                let chips = 40.0 * (tab.ssh.is_some() as u8 + tab.sync as u8) as f32
+                    + if tab.badge.is_some() { 18.0 } else { 0.0 };
+                let room = tab_w - 28.0 - 24.0 - chips;
+                let max_chars = (room / CHAR_WIDTH).floor().max(2.0) as usize;
+                container(
+                    text(shorten(&tab.label, max_chars))
+                        .font(FONT)
+                        .size(13)
+                        .wrapping(text::Wrapping::None)
+                        .color(if is_active { fg } else { muted }),
+                )
+                .width(Length::Fill)
+                .clip(true)
+                .into()
+            }
         };
 
         let mut content = row![].spacing(8).align_y(Alignment::Center);
@@ -129,6 +174,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
 
         let body = container(content)
             .padding(Padding::from([0, 14]))
+            .width(tab_w)
             .height(Length::Fill)
             .align_y(Alignment::Center)
             .style(move |_| container::Style { background: tab_bg, ..Default::default() });
@@ -146,6 +192,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
         });
 
         let tab_view = stack![body, container(marker).width(Length::Fill).height(Length::Fill).align_top(Length::Fill)]
+            .width(tab_w)
             .height(Length::Fill);
 
         tabs = tabs.push(
@@ -166,14 +213,24 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
 
     let plus = mouse_area(
         container(text("+").font(FONT).size(18).color(muted))
-            .padding(Padding::from([0, 12]))
+            .width(PLUS_WIDTH)
             .height(Length::Fill)
+            .align_x(Alignment::Center)
             .align_y(Alignment::Center),
     )
     .on_press(Message::NewTab);
-    tabs = tabs.push(plus);
 
-    let bar_row = container(tabs)
+    // Tabs scroll sideways when they don't fit; "+" stays outside and always visible
+    let visible = ((tab_w + 1.0) * count as f32).min((bar.window_width - PLUS_WIDTH).max(MIN_TAB));
+    let tab_strip = scrollable(tabs)
+        .id(SCROLL_ID)
+        .direction(Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0)))
+        .width(visible)
+        .height(Length::Fill);
+    // Mouse wheel over the bar switches tabs
+    let strip = mouse_area(row![tab_strip, plus].height(Length::Fill)).on_scroll(Message::TabBarScroll);
+
+    let bar_row = container(strip)
         .width(Length::Fill)
         .height(BAR_HEIGHT)
         .style(move |_| container::Style { background: Some(Background::Color(chrome)), ..Default::default() });

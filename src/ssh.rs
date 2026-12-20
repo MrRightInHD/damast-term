@@ -351,12 +351,22 @@ fn cmdline(pid: u32) -> Option<Vec<String>> {
 /// Command Damast uses to open a connection: ssh in a small wrapper, so that
 /// an error message stays visible instead of the tab closing right away.
 pub fn connect_command(alias: &str) -> (String, Vec<String>) {
-    let script = r#"ssh -- "$1"; code=$?
+    // A short note first, so a slow or wrong host does not look like an empty tab,
+    // and a timeout instead of waiting minutes for an address that does not answer
+    let (connecting, failed) = if crate::i18n::de() {
+        ("Verbinde mit %s …", "[Verbindung zu %s beendet mit Fehler %s. Enter schließt den Tab.]")
+    } else {
+        ("Connecting to %s …", "[Connection to %s ended with error %s. Press Enter to close the tab.]")
+    };
+    let script = format!(
+        r#"printf '\033[2m{connecting}\033[0m\n' "$1"
+ssh -o ConnectTimeout=10 -- "$1"; code=$?
 if [ $code -ne 0 ] && [ $code -ne 130 ]; then
-  printf '\n\033[31m[Verbindung zu %s beendet mit Fehler %s. Enter schließt den Tab.]\033[0m\n' "$1" "$code"
+  printf '\n\033[31m{failed}\033[0m\n' "$1" "$code"
   read -r _
-fi"#;
-    ("/bin/sh".to_string(), vec!["-c".to_string(), script.to_string(), "damast-ssh".to_string(), alias.to_string()])
+fi"#
+    );
+    ("/bin/sh".to_string(), vec!["-c".to_string(), script, "damast-ssh".to_string(), alias.to_string()])
 }
 
 /// Target from an ssh command line ("ssh -p 2222 max@pve01" -> "pve01").

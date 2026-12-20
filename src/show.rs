@@ -8,9 +8,15 @@ pub fn run(args: &[String]) -> i32 {
     let files: Vec<&String> = args.iter().filter(|a| !a.starts_with('-')).collect();
     if files.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
         eprintln!(
-            "Verwendung: damast show BILD [BILD …] [--width=N|Npx|N%] [--height=…]\n\n  \
-             Zeigt PNG, JPEG, GIF (animiert), WebP und BMP im Terminal an.\n  \
-             Ohne Größe: Originalgröße, höchstens so breit wie das Terminal."
+            "{}",
+            tr!(
+                "Usage: damast show IMAGE [IMAGE …] [--width=N|Npx|N%] [--height=…]\n\n  \
+                 Shows PNG, JPEG, GIF (animated), WebP and BMP in the terminal.\n  \
+                 Without a size: original size, at most as wide as the terminal.",
+                "Verwendung: damast show BILD [BILD …] [--width=N|Npx|N%] [--height=…]\n\n  \
+                 Zeigt PNG, JPEG, GIF (animiert), WebP und BMP im Terminal an.\n  \
+                 Ohne Größe: Originalgröße, höchstens so breit wie das Terminal."
+            )
         );
         return if files.is_empty() { 2 } else { 0 };
     }

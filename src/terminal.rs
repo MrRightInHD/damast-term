@@ -349,13 +349,45 @@ impl Terminal {
         self.selected_block.set(block);
     }
 
+    /// What runs in the foreground instead of the shell (None while the shell waits),
+    /// e.g. "htop" or "ssh pve-01".
+    pub fn running_program(&self) -> Option<String> {
+        let pid = self.child_pid;
+        // The foreground process group of the terminal, if not the shell itself
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let fields: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
+        let foreground: u32 = fields.get(5).and_then(|f| f.parse().ok()).unwrap_or(0);
+        let process = if foreground != 0 && foreground != pid {
+            foreground
+        } else {
+            // No job control (e.g. the ssh wrapper "sh -c"): any child process counts
+            let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
+            children.split_whitespace().next()?.parse().ok()?
+        };
+        let cmdline = std::fs::read(format!("/proc/{process}/cmdline")).unwrap_or_default();
+        let args: Vec<String> =
+            cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+        let program = args
+            .first()
+            .and_then(|a| std::path::Path::new(a).file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "?".to_string());
+        Some(match crate::ssh::ssh_destination(&args) {
+            Some(host) => format!("ssh {host}"),
+            None => program,
+        })
+    }
+
     pub fn child_pid(&self) -> u32 {
         self.child_pid
     }
 
     /// Current folder of the shell (for new tabs, panes and the history).
+    /// The kernel reports the real path; where /home is a link (Fedora Atomic,
+    /// Bazzite: /var/home) it is written below $HOME again, as the shell shows it.
     pub fn current_dir(&self) -> Option<std::path::PathBuf> {
-        std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()
+        let dir = std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()?;
+        Some(below_home(dir))
     }
 
     pub fn size(&self) -> GridSize {
@@ -507,5 +539,23 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.notifier.0.send(Msg::Shutdown);
+    }
+}
+
+/// /var/home/max/x -> /home/max/x when $HOME is /home/max and points to /var/home/max.
+pub fn below_home(dir: std::path::PathBuf) -> std::path::PathBuf {
+    use std::sync::OnceLock;
+    static HOMES: OnceLock<Option<(std::path::PathBuf, std::path::PathBuf)>> = OnceLock::new();
+    let homes = HOMES.get_or_init(|| {
+        let home = dirs::home_dir()?;
+        let real = std::fs::canonicalize(&home).ok()?;
+        (real != home).then_some((home, real))
+    });
+    match homes {
+        Some((home, real)) => match dir.strip_prefix(real) {
+            Ok(rest) => home.join(rest),
+            Err(_) => dir,
+        },
+        None => dir,
     }
 }

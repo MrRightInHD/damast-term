@@ -38,6 +38,8 @@ pub struct Config {
     pub autosuggest: bool,
     pub notify_after: u64,
     pub restore_session: bool,
+    /// "running", "always" or "never"
+    pub confirm_close: String,
     pub dropdown_height: f32,
     pub dropdown_width: f32,
     pub dropdown_hide_on_blur: bool,
@@ -72,6 +74,7 @@ impl Default for Config {
             autosuggest: true,
             notify_after: 10,
             restore_session: true,
+            confirm_close: "running".to_string(),
             dropdown_height: 0.45,
             dropdown_width: 1.0,
             dropdown_hide_on_blur: false,
@@ -180,6 +183,13 @@ notify_after = 10
 # SSH connections are opened again. The screen content is not saved.
 restore_session = true
 
+# --- Closing ---
+# Ask before closing the window:
+#   "running"  only when something still runs (ssh, vim, a command)
+#   "always"   every time
+#   "never"    never ask
+confirm_close = "running"
+
 # --- Drop-down ---
 # Drop-down terminal: "damast --toggle" shows and hides it (KDE assigns the key,
 # set it up from the command palette: "Set up drop-down in KDE").
@@ -284,6 +294,13 @@ notify_after = 10
 # SSH-Verbindungen werden neu aufgebaut. Der Bildschirminhalt wird nicht gespeichert.
 restore_session = true
 
+# --- Schließen ---
+# Vor dem Schließen des Fensters nachfragen:
+#   "running"  nur wenn noch etwas läuft (ssh, vim, ein Befehl)
+#   "always"   jedes Mal
+#   "never"    nie nachfragen
+confirm_close = "running"
+
 # --- Drop-down ---
 # Drop-down-Terminal: "damast --toggle" blendet es ein und aus (Taste vergibt KDE,
 # einrichten über die Befehlspalette: "Drop-down in KDE einrichten").
@@ -349,6 +366,7 @@ pub fn ensure_exists() {
             ("language", "# --- Language", "# --- Sprache"),
             ("shell_integration", "# --- Shell integration", "# --- Shell-Integration"),
             ("restore_session", "# --- Session", "# --- Sitzung"),
+            ("confirm_close", "# --- Closing", "# --- Schließen"),
             ("dropdown_height", "# --- Drop-down", "# --- Drop-down"),
             ("image_memory_mb", "# --- Images", "# --- Bilder"),
             ("ai_provider", "# --- AI", "# --- KI"),

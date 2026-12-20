@@ -462,13 +462,10 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
 
     // Key: choose from ~/.ssh (only the path is stored)
     let mut options: Vec<String> = vec![no_key_label().to_string()];
-    options.extend(keys.iter().map(|k| if k.putty { format!("{} (PuTTY)", k.path) } else { k.path.clone() }));
+    // PuTTY keys can't be used by ssh: not offered, only a conversion hint below
+    options.extend(keys.iter().filter(|k| !k.putty).map(|k| k.path.clone()));
     let current = match &form.identity {
-        Some(path) => keys
-            .iter()
-            .find(|k| &k.path == path)
-            .map(|k| if k.putty { format!("{} (PuTTY)", k.path) } else { k.path.clone() })
-            .unwrap_or_else(|| path.clone()),
+        Some(path) => path.clone(),
         None => no_key_label().to_string(),
     };
     let key_field: Element<'a, Message> = if form.editable {
@@ -477,17 +474,30 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         text(current.clone()).font(FONT).size(13).color(fg).into()
     };
     content = content.push(labeled(tr!("Key", "Schlüssel"), key_field, muted));
-    if let Some(key) = keys.iter().find(|k| Some(&k.path) == form.identity.as_ref() && k.putty) {
-        let target = key.path.trim_end_matches(".ppk");
+    let selected_putty = keys.iter().find(|k| Some(&k.path) == form.identity.as_ref() && k.putty);
+    let putty: Vec<&ssh::Key> = match selected_putty {
+        Some(key) => vec![key],
+        None if form.editable => keys.iter().filter(|k| k.putty).collect(),
+        None => Vec::new(),
+    };
+    if !putty.is_empty() {
+        let commands: Vec<String> = putty
+            .iter()
+            .map(|k| format!("puttygen {} -O private-openssh -o {}", k.path, k.path.trim_end_matches(".ppk")))
+            .collect();
+        let hint = if selected_putty.is_some() {
+            tr!(
+                "ssh cannot use PuTTY keys directly. Convert it once, then select the new key:",
+                "PuTTY-Schlüssel kann ssh nicht direkt nutzen. Einmal umwandeln und dann den neuen Schlüssel auswählen:"
+            )
+        } else {
+            tr!(
+                "PuTTY keys (.ppk) are not listed because ssh cannot use them. Convert them once to use them here:",
+                "PuTTY-Schlüssel (.ppk) stehen nicht in der Liste, weil ssh sie nicht nutzen kann. Einmal umwandeln, dann erscheinen sie hier:"
+            )
+        };
         content = content.push(
-            text(trf!(
-                "ssh cannot use PuTTY keys directly. Convert it once:\nputtygen {} -O private-openssh -o {target}\nand then select {target}.",
-                "PuTTY-Schlüssel kann ssh nicht direkt nutzen. Einmal umwandeln:\nputtygen {} -O private-openssh -o {target}\nund danach {target} auswählen.",
-                key.path
-            ))
-            .font(FONT)
-            .size(11)
-            .color(to_iced(ui.sync)),
+            text(format!("{hint}\n{}", commands.join("\n"))).font(FONT).size(11).color(to_iced(ui.sync)),
         );
     }
 

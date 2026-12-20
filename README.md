@@ -10,7 +10,7 @@ an SSH manager, and a Guake-style drop-down – in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.12), used daily on Bazzite (KDE Plasma, Wayland).
+> Status: early development (v0.13), used daily on Bazzite (KDE Plasma, Wayland).
 > Linux first, other platforms later.
 
 ![Damast: command blocks, splits, suggestions](docs/screenshots/main.png)
@@ -226,6 +226,7 @@ Changes apply immediately when the file is saved.
 | `autosuggest` | `true` | Suggestions from history |
 | `notify_after` | `10` | Notify when a command ran longer than this (seconds, 0 = off) |
 | `restore_session` | `true` | Restore tabs, splits, directories and SSH connections on start |
+| `confirm_close` | `"running"` | Ask before closing the window: `"running"` (only if something still runs), `"always"`, `"never"` |
 | `dropdown_height` | `0.45` | Drop-down height as a share of the screen (0.1–1.0) |
 | `dropdown_width` | `1.0` | Drop-down width as a share of the screen (0.2–1.0) |
 | `dropdown_hide_on_blur` | `false` | Hide the drop-down when another window is clicked |
