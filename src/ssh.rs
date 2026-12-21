@@ -192,12 +192,13 @@ fn ensure_include() -> Result<(), String> {
     if config.exists() {
         let backup = dir.join("config.damast-backup");
         if !backup.exists() {
-            std::fs::copy(&config, &backup).map_err(|e| trf!("Backup of ~/.ssh/config failed: {e}", "Sicherung von ~/.ssh/config fehlgeschlagen: {e}"))?;
+            std::fs::copy(&config, &backup).map_err(|e| {
+                trf!("Backup of ~/.ssh/config failed: {e}", "Sicherung von ~/.ssh/config fehlgeschlagen: {e}")
+            })?;
         }
     }
     // Include must come before the first Host block, otherwise it only applies to that host
-    let content =
-        format!("# Added by Damast: hosts created in Damast\nInclude {DAMAST_FILE}\n\n{existing}");
+    let content = format!("# Added by Damast: hosts created in Damast\nInclude {DAMAST_FILE}\n\n{existing}");
     write_private(&config, &content)
 }
 
@@ -207,7 +208,8 @@ fn write_private(path: &Path, content: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
     }
-    std::fs::write(path, content).map_err(|e| trf!("Cannot save {}: {e}", "{} nicht speicherbar: {e}", path.display()))?;
+    std::fs::write(path, content)
+        .map_err(|e| trf!("Cannot save {}: {e}", "{} nicht speicherbar: {e}", path.display()))?;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     Ok(())
 }
@@ -215,9 +217,8 @@ fn write_private(path: &Path, content: &str) -> Result<(), String> {
 /// Writes all hosts managed in Damast to ~/.ssh/config.d/damast.conf.
 pub fn save_damast_hosts(hosts: &[Host]) -> Result<(), String> {
     ensure_include()?;
-    let mut text = String::from(
-        "# Managed by Damast. You may edit this file, Damast reads it when the SSH window opens.\n",
-    );
+    let mut text =
+        String::from("# Managed by Damast. You may edit this file, Damast reads it when the SSH window opens.\n");
     for host in hosts.iter().filter(|h| h.editable) {
         text.push_str(&format!("\nHost {}\n", host.alias));
         if let Some(v) = host.hostname.as_deref().filter(|v| !v.is_empty()) {
@@ -362,6 +363,7 @@ pub fn connect_command(alias: &str) -> (String, Vec<String>) {
         r#"printf '\033[2m{connecting}\033[0m\n' "$1"
 ssh -o ConnectTimeout=10 -- "$1"; code=$?
 if [ $code -ne 0 ] && [ $code -ne 130 ]; then
+  printf '\033]6973;ssh-failed;%s\007' "$1"
   printf '\n\033[31m{failed}\033[0m\n' "$1" "$code"
   read -r _
 fi"#

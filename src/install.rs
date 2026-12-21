@@ -153,6 +153,9 @@ pub fn uninstall() -> i32 {
         }
     }
     refresh_menus();
-    println!("{}", tr!("Your settings in ~/.config/damast are kept.", "Deine Einstellungen in ~/.config/damast bleiben erhalten."));
+    println!(
+        "{}",
+        tr!("Your settings in ~/.config/damast are kept.", "Deine Einstellungen in ~/.config/damast bleiben erhalten.")
+    );
     0
 }

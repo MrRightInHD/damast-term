@@ -321,6 +321,7 @@ impl TerminalView<'_> {
                     && self.terminal.typed_command().trim_start().starts_with('#'))
         });
         if let Some(action) = action {
+            crate::debug_log!("shortcut: {action:?}");
             match action {
                 Action::Copy => {
                     // Selected text takes precedence, otherwise the output of the selected block
@@ -341,11 +342,13 @@ impl TerminalView<'_> {
                     let direction = if action == Action::PrevBlock { Jump::Previous } else { Jump::Next };
                     self.terminal.set_selected_block(self.terminal.jump(direction));
                 }
-                Action::Paste => {
-                    if let Some(text) = clipboard.read(ClipboardKind::Standard) {
+                Action::Paste => match clipboard.read(ClipboardKind::Standard) {
+                    Some(text) => {
+                        crate::debug_log!("paste: {} characters from the clipboard", text.chars().count());
                         shell.publish(Message::Paste(self.id(), text));
                     }
-                }
+                    None => crate::debug_log!("paste: the clipboard gave no text"),
+                },
                 other => shell.publish(Message::Action(other)),
             }
             return true;
@@ -886,6 +889,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for TerminalView<'_> {
                 if let Some(extra) = zerowidth {
                     text.extend(extra);
                 }
+                // Emoji in a font the renderer can draw (see emoji.rs)
+                let font = match crate::emoji::font() {
+                    Some(emoji) if crate::emoji::is_emoji(c, width == 2, zerowidth) => emoji,
+                    _ => font,
+                };
                 glyphs.push(Glyph { text, x: x + cw * width as f32 / 2.0, y, fg, font, centered: true });
             }
         }

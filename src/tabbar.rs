@@ -9,7 +9,7 @@ use crate::theme::{Theme, to_iced};
 use crate::widget::FONT;
 
 pub const RENAME_INPUT: &str = "tab-rename";
-const BAR_HEIGHT: f32 = 34.0;
+pub const BAR_HEIGHT: f32 = 34.0;
 pub const SCROLL_ID: &str = "tab-scroll";
 const MIN_TAB: f32 = 120.0;
 const MAX_TAB: f32 = 240.0;
@@ -66,6 +66,19 @@ pub struct BarState<'a> {
     pub hovered: Option<usize>,
     pub renaming: Option<(usize, &'a str)>,
     pub window_width: f32,
+    /// Tab being dragged and its left edge in strip coordinates
+    pub drag: Option<(usize, f32)>,
+}
+
+/// Left edge of a tab in strip coordinates (the strip scrolls, see scroll_offset)
+pub fn tab_left(index: usize, count: usize, window_width: f32) -> f32 {
+    index as f32 * (tab_width(count, window_width) + 1.0)
+}
+
+/// Slot the dragged tab belongs in: it moves past a neighbor once it covers half of it
+pub fn drop_index(left: f32, count: usize, window_width: f32) -> usize {
+    let slot = tab_width(count, window_width) + 1.0;
+    ((left / slot).round().max(0.0) as usize).min(count.saturating_sub(1))
 }
 
 fn shorten(label: &str, max: usize) -> String {
@@ -88,11 +101,18 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
     let separator = Color { a: theme.chrome_opacity(), ..to_iced(theme.separator) };
     let background = theme.background_color();
     let hover_bg = Color { a: 0.5, ..background };
+    // The active tab stands out like in Konsole: own opaque background, a little
+    // lighter than the terminal, with a strong line on top
+    let active_bg = {
+        let b = Color { a: 1.0, ..background };
+        Color::from_rgb(b.r + (fg.r - b.r) * 0.08, b.g + (fg.g - b.g) * 0.08, b.b + (fg.b - b.b) * 0.08)
+    };
 
     let mut tabs = row![].height(Length::Fill).align_y(Alignment::Center);
     let count = bar.tabs.len();
     let tab_w = tab_width(count, bar.window_width);
 
+    let mut floating: Option<iced::widget::Stack<'a, Message>> = None;
     for (index, tab) in bar.tabs.iter().enumerate() {
         let is_active = index == bar.active;
         let is_hovered = bar.hovered == Some(index);
@@ -165,7 +185,7 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
         );
 
         let tab_bg = if is_active {
-            Some(Background::Color(background))
+            Some(Background::Color(active_bg))
         } else if is_hovered {
             Some(Background::Color(hover_bg))
         } else {
@@ -187,22 +207,32 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
             (None, true) => accent,
             (None, false) => Color::TRANSPARENT,
         };
-        let marker = container(Space::new().width(Length::Fill).height(2)).width(Length::Fill).style(move |_| {
-            container::Style { background: Some(Background::Color(marker_color)), ..Default::default() }
-        });
+        let marker_height = if is_active { 3 } else { 2 };
+        let marker =
+            container(Space::new().width(Length::Fill).height(marker_height)).width(Length::Fill).style(move |_| {
+                container::Style { background: Some(Background::Color(marker_color)), ..Default::default() }
+            });
 
         let tab_view = stack![body, container(marker).width(Length::Fill).height(Length::Fill).align_top(Length::Fill)]
             .width(tab_w)
             .height(Length::Fill);
 
-        tabs = tabs.push(
-            mouse_area(tab_view)
-                .on_press(Message::TabPressed(index))
-                .on_double_click(Message::StartRename(index))
-                .on_middle_press(Message::CloseTab(index))
-                .on_enter(Message::TabHovered(Some(index)))
-                .on_exit(Message::TabHovered(None)),
-        );
+        let dragged = bar.drag.is_some_and(|(i, _)| i == index);
+        if dragged {
+            // The dragged tab is drawn floating above; its slot stays free
+            tabs = tabs.push(Space::new().width(tab_w).height(Length::Fill));
+            floating = Some(tab_view);
+        } else {
+            tabs = tabs.push(
+                mouse_area(tab_view)
+                    .on_press(Message::TabPressed(index))
+                    .on_move(move |p| Message::TabPointer(index, p.x))
+                    .on_double_click(Message::StartRename(index))
+                    .on_middle_press(Message::CloseTab(index))
+                    .on_enter(Message::TabHovered(Some(index)))
+                    .on_exit(Message::TabHovered(None)),
+            );
+        }
         // Thin divider between tabs
         tabs =
             tabs.push(container(Space::new().width(1).height(18)).style(move |_| container::Style {
@@ -222,7 +252,15 @@ pub fn view<'a>(bar: BarState<'a>, theme: &Theme) -> Element<'a, Message> {
 
     // Tabs scroll sideways when they don't fit; "+" stays outside and always visible
     let visible = ((tab_w + 1.0) * count as f32).min((bar.window_width - PLUS_WIDTH).max(MIN_TAB));
-    let tab_strip = scrollable(tabs)
+    let total = (tab_w + 1.0) * count as f32;
+    let strip_content: Element<'a, Message> = match (floating, bar.drag) {
+        (Some(tab), Some((_, left))) => {
+            let left = left.clamp(0.0, (total - tab_w - 1.0).max(0.0));
+            stack![tabs, row![Space::new().width(left), tab].height(Length::Fill)].into()
+        }
+        _ => tabs.into(),
+    };
+    let tab_strip = scrollable(strip_content)
         .id(SCROLL_ID)
         .direction(Direction::Horizontal(Scrollbar::new().width(0).scroller_width(0)))
         .width(visible)

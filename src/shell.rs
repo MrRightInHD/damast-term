@@ -897,6 +897,10 @@ impl MarkReader {
             "names" => state.names = value.split_whitespace().map(str::to_string).collect(),
             "path" => state.path = Some(value.to_string()),
             "shell" => state.kind = Some(kind_of(value)),
+            "ssh-failed" => {
+                drop(state);
+                self.notify(Notice::SshFailed { host: value.to_string() });
+            }
             _ => {}
         }
         String::new()

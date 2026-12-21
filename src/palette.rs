@@ -123,7 +123,10 @@ pub fn view<'a>(palette: &'a Palette, ui: &'a Theme) -> Element<'a, Message> {
 
     let header = column![
         text(tr!("Commands", "Befehle")).font(FONT).size(15).color(fg),
-        text(tr!("↑↓ select · Enter run · Esc close", "↑↓ auswählen · Enter ausführen · Esc schließen")).font(FONT).size(11).color(muted),
+        text(tr!("↑↓ select · Enter run · Esc close", "↑↓ auswählen · Enter ausführen · Esc schließen"))
+            .font(FONT)
+            .size(11)
+            .color(muted),
     ]
     .spacing(4);
 
@@ -192,7 +195,9 @@ pub fn view<'a>(palette: &'a Palette, ui: &'a Theme) -> Element<'a, Message> {
         );
     }
     if visible.is_empty() {
-        list = list.push(container(text(tr!("Nothing found", "Nichts gefunden")).font(FONT).size(13).color(muted)).padding(10));
+        list = list.push(
+            container(text(tr!("Nothing found", "Nichts gefunden")).font(FONT).size(13).color(muted)).padding(10),
+        );
     }
 
     let content = column![header, filter, scrollable(list).id(LIST).height(Length::Fill).spacing(8)].spacing(12);

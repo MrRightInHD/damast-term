@@ -71,7 +71,13 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
 
     let header = column![
         text(tr!("Choose theme", "Theme wählen")).font(FONT).size(15).color(fg),
-        text(tr!("↑↓ preview · Enter apply · Esc cancel · ★ favorite", "↑↓ Vorschau · Enter übernehmen · Esc abbrechen · ★ Favorit")).font(FONT).size(11).color(muted),
+        text(tr!(
+            "↑↓ preview · Enter apply · Esc cancel · ★ favorite",
+            "↑↓ Vorschau · Enter übernehmen · Esc abbrechen · ★ Favorit"
+        ))
+        .font(FONT)
+        .size(11)
+        .color(muted),
     ]
     .spacing(4);
 
@@ -140,7 +146,9 @@ pub fn view<'a>(picker: &'a Picker, list: &[&Theme], favorites: &[String], ui: &
         );
     }
     if list.is_empty() {
-        rows = rows.push(container(text(tr!("No theme found", "Kein Theme gefunden")).font(FONT).size(13).color(muted)).padding(10));
+        rows = rows.push(
+            container(text(tr!("No theme found", "Kein Theme gefunden")).font(FONT).size(13).color(muted)).padding(10),
+        );
     }
 
     // Fills the space up to the maximum height, adapts in small windows (drop-down)

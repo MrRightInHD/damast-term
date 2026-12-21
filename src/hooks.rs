@@ -64,7 +64,8 @@ fn yes() -> bool {
 #[serde(deny_unknown_fields)]
 struct HookDef {
     name: String,
-    #[serde(default = "yes")]
+    // "enable" is a common slip, accept it too
+    #[serde(default = "yes", alias = "enable")]
     enabled: bool,
     on: Trigger,
     // Conditions
@@ -113,7 +114,8 @@ impl Secret {
                 .map_err(|e| trf!("{what}: file {file}: {e}", "{what}: Datei {file}: {e}"));
         }
         if let Some(env) = &self.env {
-            return std::env::var(env).map_err(|_| trf!("{what}: variable {env} not set", "{what}: Variable {env} nicht gesetzt"));
+            return std::env::var(env)
+                .map_err(|_| trf!("{what}: variable {env} not set", "{what}: Variable {env} nicht gesetzt"));
         }
         Err(trf!("{what} missing", "{what} fehlt"))
     }
@@ -366,16 +368,13 @@ impl Hooks {
                 pattern
                     .as_ref()
                     .map(|p| {
-                        RegexBuilder::new(p)
-                            .case_insensitive(true)
-                            .build()
-                            .map_err(|_| {
-                                trf!(
-                                    "hooks.toml, hook “{}”: {what} is not a valid pattern",
-                                    "hooks.toml, Hook „{}“: {what} ist kein gültiges Muster",
-                                    def.name
-                                )
-                            })
+                        RegexBuilder::new(p).case_insensitive(true).build().map_err(|_| {
+                            trf!(
+                                "hooks.toml, hook “{}”: {what} is not a valid pattern",
+                                "hooks.toml, Hook „{}“: {what} ist kein gültiges Muster",
+                                def.name
+                            )
+                        })
                     })
                     .transpose()
             };
@@ -389,7 +388,11 @@ impl Hooks {
                 _ => None,
             };
             if let Some(field) = missing {
-                return Err(trf!("hooks.toml, hook “{}”: {field} missing", "hooks.toml, Hook „{}“: {field} fehlt", def.name));
+                return Err(trf!(
+                    "hooks.toml, hook “{}”: {field} missing",
+                    "hooks.toml, Hook „{}“: {field} fehlt",
+                    def.name
+                ));
             }
             if let Some(list) = &def.push {
                 for provider in list.list() {
@@ -505,7 +508,9 @@ fn default_message(trigger: Trigger, ctx: &Context) -> String {
     match trigger {
         Trigger::Finished => match ctx.exit {
             Some(0) => format!("✓ {} ({})", ctx.command, ctx.fill("{duration}")),
-            Some(code) => trf!("✗ {} – error {code} ({})", "✗ {} – Fehler {code} ({})", ctx.command, ctx.fill("{duration}")),
+            Some(code) => {
+                trf!("✗ {} – error {code} ({})", "✗ {} – Fehler {code} ({})", ctx.command, ctx.fill("{duration}"))
+            }
             None => ctx.command.clone(),
         },
         Trigger::Ssh => format!("SSH: {}", ctx.host.as_deref().unwrap_or("")),
@@ -901,8 +906,11 @@ mod tests {
             let command = def.command.as_ref().map(|c| Regex::new(c).unwrap());
             hooks.hooks.push(Hook { def, command, pattern: None, except: None });
         }
-        let ctx =
-            Context { line: "root@srv:~# rm -rf /tmp/x".into(), group: Some("produktion".into()), ..Default::default() };
+        let ctx = Context {
+            line: "root@srv:~# rm -rf /tmp/x".into(),
+            group: Some("produktion".into()),
+            ..Default::default()
+        };
         assert_eq!(hooks.matching(Trigger::Before, &ctx), vec![0]);
         let other = Context { line: "ls".into(), group: Some("Produktion".into()), ..Default::default() };
         assert!(hooks.matching(Trigger::Before, &other).is_empty());
@@ -929,5 +937,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(hooks.matching(Trigger::Finished, &update), vec![0]);
+    }
+
+    #[test]
+    fn enable_alias() {
+        let file: HookFile =
+            toml::from_str("[[hook]]\nname = \"x\"\nenable = false\non = \"cd\"\ndir = \"/tmp\"\n").unwrap();
+        assert!(!file.hooks[0].enabled);
     }
 }

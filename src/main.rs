@@ -8,6 +8,7 @@ mod aiview;
 mod blocks;
 mod config;
 mod dropdown;
+mod emoji;
 mod graphics;
 mod highlight;
 mod history;
@@ -120,7 +121,10 @@ fn main() -> iced::Result {
         if !dropdown::send("toggle")
             && let Err(err) = dropdown::spawn_instance(false)
         {
-            eprintln!("damast: {}", trf!("Could not start the drop-down: {err}", "Drop-down konnte nicht gestartet werden: {err}"));
+            eprintln!(
+                "damast: {}",
+                trf!("Could not start the drop-down: {err}", "Drop-down konnte nicht gestartet werden: {err}")
+            );
         }
         return Ok(());
     }
@@ -184,6 +188,11 @@ pub enum Message {
     CloseTab(usize),
     TabPressed(usize),
     TabHovered(Option<usize>),
+    /// Mouse position inside a tab (x from its left edge)
+    TabPointer(usize, f32),
+    /// Mouse position in the window while dragging a tab or renaming
+    PointerMoved(iced::Point),
+    PointerPressed,
     TabBarScroll(mouse::ScrollDelta),
     WindowResized(Size),
     MouseReleased,
@@ -244,6 +253,7 @@ pub enum Message {
     SshClose,
     SshForm(sshpanel::Field, String),
     SshKey(String),
+    SshTogglePutty,
     SshColor(Option<String>),
     SshSave,
     SshDelete,
@@ -326,7 +336,11 @@ struct App {
     window_width: f32,
     /// Accumulated wheel movement for switching tabs (touchpads send small steps)
     tab_scroll: f32,
-    dragging_tab: Option<usize>,
+    drag: Option<TabDrag>,
+    /// SSH tabs whose connection failed (session -> host): named after the host, red ✗
+    ssh_failed: HashMap<u64, String>,
+    tab_pointer: Option<(usize, f32)>,
+    pointer: Option<iced::Point>,
     renaming: Option<(usize, String)>,
     picker: Option<Picker>,
     palette: Option<palette::Palette>,
@@ -384,6 +398,19 @@ struct App {
     about: bool,
 }
 
+/// A tab being dragged with the mouse
+struct TabDrag {
+    index: usize,
+    /// Where the tab was grabbed, from its left edge
+    grab: f32,
+    /// Left edge of the tab in strip coordinates
+    left: f32,
+    /// Scroll offset of the strip when the drag started (it doesn't scroll while dragging)
+    offset: f32,
+    /// Moved far enough to count as dragging (a click doesn't)
+    moved: bool,
+}
+
 struct PendingConfirm {
     text: String,
     action: ConfirmAction,
@@ -426,7 +453,10 @@ impl App {
             hovered_tab: None,
             window_width: initial_window_size().width,
             tab_scroll: 0.0,
-            dragging_tab: None,
+            drag: None,
+            ssh_failed: HashMap::new(),
+            tab_pointer: None,
+            pointer: None,
             renaming: None,
             picker: None,
             palette: None,
@@ -642,8 +672,16 @@ impl App {
         };
         let mut entries = vec![
             action(tr!("New tab", "Neuer Tab"), "new tab open neuer", Action::NewTab),
-            action(tr!("Split side by side", "Teilen nebeneinander"), "split vertical right side teilen", Action::SplitSideBySide),
-            action(tr!("Split stacked", "Teilen untereinander"), "split horizontal down stacked teilen", Action::SplitStacked),
+            action(
+                tr!("Split side by side", "Teilen nebeneinander"),
+                "split vertical right side teilen",
+                Action::SplitSideBySide,
+            ),
+            action(
+                tr!("Split stacked", "Teilen untereinander"),
+                "split horizontal down stacked teilen",
+                Action::SplitStacked,
+            ),
             action(tr!("Close pane", "Bereich schließen"), "close pane tab exit schließen", Action::ClosePane),
             action(
                 tr!("Sync on/off (type into all panes at once)", "Sync ein/aus (alle Bereiche gleichzeitig tippen)"),
@@ -652,8 +690,17 @@ impl App {
             ),
             action(tr!("Search …", "Suchen …"), "search find grep suchen", Action::Search),
             action(tr!("Choose theme …", "Theme wählen …"), "theme colors farben color scheme", Action::ThemePicker),
-            action(tr!("SSH connections …", "SSH-Verbindungen …"), "ssh server host remote connect", Action::SshManager),
-            Entry::new(tr!("Rename tab", "Tab umbenennen"), tr!("Double-click", "Doppelklick"), "rename tab name umbenennen", Command::RenameTab),
+            action(
+                tr!("SSH connections …", "SSH-Verbindungen …"),
+                "ssh server host remote connect",
+                Action::SshManager,
+            ),
+            Entry::new(
+                tr!("Rename tab", "Tab umbenennen"),
+                tr!("Double-click", "Doppelklick"),
+                "rename tab name umbenennen",
+                Command::RenameTab,
+            ),
             action(
                 tr!("Copy (selection or the command's output)", "Kopieren (Markierung oder Ausgabe des Befehls)"),
                 "copy clipboard kopieren",
@@ -667,23 +714,46 @@ impl App {
             action(tr!("Previous tab", "Vorheriger Tab"), "previous tab", Action::PrevTab),
             action(tr!("Bigger font", "Schrift größer"), "zoom in font bigger schrift", Action::ZoomIn),
             action(tr!("Smaller font", "Schrift kleiner"), "zoom out font smaller schrift", Action::ZoomOut),
-            action(tr!("Default font size", "Schrift Standardgröße"), "zoom reset font default schrift", Action::ZoomReset),
+            action(
+                tr!("Default font size", "Schrift Standardgröße"),
+                "zoom reset font default schrift",
+                Action::ZoomReset,
+            ),
             Entry::new(
                 tr!("Open settings (config.toml)", "Einstellungen öffnen (config.toml)"),
                 "",
                 "config settings preferences einstellungen",
                 Command::OpenConfig,
             ),
-            Entry::new(tr!("Edit hooks (hooks.toml)", "Hooks bearbeiten (hooks.toml)"), "", "hooks automation trigger push", Command::EditHooks),
-            action(tr!("AI: explain / summarize", "KI: erklären / zusammenfassen"), "ai ki explain summarize llm erklären", Action::Ai),
+            Entry::new(
+                tr!("Edit hooks (hooks.toml)", "Hooks bearbeiten (hooks.toml)"),
+                "",
+                "hooks automation trigger push",
+                Command::EditHooks,
+            ),
+            action(
+                tr!("AI: explain / summarize", "KI: erklären / zusammenfassen"),
+                "ai ki explain summarize llm erklären",
+                Action::Ai,
+            ),
             Entry::new(
                 tr!("AI: command from “# description”", "KI: Befehl aus „# Beschreibung“"),
                 shortcuts::label(Action::AiCommand),
                 "ai ki command generate befehl",
                 Command::Action(Action::AiCommand),
             ),
-            Entry::new(tr!("AI: set API key", "KI: API-Schlüssel hinterlegen"), "", "ai ki key token api schlüssel kwallet", Command::AiSetKey),
-            Entry::new(tr!("AI: delete API key", "KI: API-Schlüssel löschen"), "", "ai ki key token delete remove schlüssel", Command::AiDeleteKey),
+            Entry::new(
+                tr!("AI: set API key", "KI: API-Schlüssel hinterlegen"),
+                "",
+                "ai ki key token api schlüssel kwallet",
+                Command::AiSetKey,
+            ),
+            Entry::new(
+                tr!("AI: delete API key", "KI: API-Schlüssel löschen"),
+                "",
+                "ai ki key token delete remove schlüssel",
+                Command::AiDeleteKey,
+            ),
         ];
         entries.push(Entry::new(
             tr!("About Damast", "Über Damast"),
@@ -698,9 +768,7 @@ impl App {
             ("en", "Language: English"),
             ("de", "Sprache: Deutsch"),
         ] {
-            let hint = if current_language == value
-                || (value == "auto" && !matches!(current_language, "en" | "de"))
-            {
+            let hint = if current_language == value || (value == "auto" && !matches!(current_language, "en" | "de")) {
                 tr!("active", "aktiv")
             } else {
                 ""
@@ -733,9 +801,19 @@ impl App {
             ));
         }
         if self.is_dropdown() {
-            entries.push(Entry::new(tr!("Quit drop-down", "Drop-down beenden"), "", "dropdown quit exit quake beenden", Command::DropdownQuit));
+            entries.push(Entry::new(
+                tr!("Quit drop-down", "Drop-down beenden"),
+                "",
+                "dropdown quit exit quake beenden",
+                Command::DropdownQuit,
+            ));
         } else {
-            entries.push(Entry::new(tr!("Open drop-down", "Drop-down öffnen"), "", "dropdown quake yakuake guake öffnen", Command::DropdownOpen));
+            entries.push(Entry::new(
+                tr!("Open drop-down", "Drop-down öffnen"),
+                "",
+                "dropdown quake yakuake guake öffnen",
+                Command::DropdownOpen,
+            ));
         }
         entries.push(Entry::new(
             tr!("Set up drop-down in KDE (key, position)", "Drop-down in KDE einrichten (Taste, Position)"),
@@ -800,7 +878,10 @@ impl App {
                 if !dropdown::send("show")
                     && let Err(err) = dropdown::spawn_instance(false)
                 {
-                    self.banner = Some(trf!("Could not start the drop-down: {err}", "Drop-down konnte nicht gestartet werden: {err}"));
+                    self.banner = Some(trf!(
+                        "Could not start the drop-down: {err}",
+                        "Drop-down konnte nicht gestartet werden: {err}"
+                    ));
                 }
                 Task::none()
             }
@@ -850,7 +931,10 @@ impl App {
                         "Drop-down startet ab jetzt beim Anmelden unsichtbar im Hintergrund."
                     )
                     .into(),
-                    Ok(false) => tr!("The drop-down no longer starts at login.", "Drop-down startet nicht mehr beim Anmelden.").into(),
+                    Ok(false) => {
+                        tr!("The drop-down no longer starts at login.", "Drop-down startet nicht mehr beim Anmelden.")
+                            .into()
+                    }
                     Err(err) => err,
                 });
                 Task::none()
@@ -1177,7 +1261,7 @@ impl App {
         }
         let focused = tab.focused_terminal();
         // With SSH the tab is named like the host
-        if let Some(host) = focused.and_then(|id| self.ssh_active.get(&id)) {
+        if let Some(host) = focused.and_then(|id| self.ssh_active.get(&id).or_else(|| self.ssh_failed.get(&id))) {
             return host.clone();
         }
         focused.and_then(|id| self.titles.get(&id)).cloned().unwrap_or_else(|| "Shell".to_string())
@@ -1234,7 +1318,8 @@ impl App {
                 Some(id)
             }
             Err(err) => {
-                self.error = Some(trf!("Could not start the shell: {err}", "Shell konnte nicht gestartet werden: {err}"));
+                self.error =
+                    Some(trf!("Could not start the shell: {err}", "Shell konnte nicht gestartet werden: {err}"));
                 None
             }
         }
@@ -1381,6 +1466,7 @@ impl App {
     fn close_terminal(&mut self, id: u64) -> Task<Message> {
         self.terminals.remove(&id);
         self.titles.remove(&id);
+        self.ssh_failed.remove(&id);
         let Some(tab_index) = self.tabs.iter().position(|t| t.pane_of(id).is_some()) else {
             return Task::none();
         };
@@ -1406,6 +1492,7 @@ impl App {
             for id in tab.terminal_ids() {
                 self.terminals.remove(&id);
                 self.titles.remove(&id);
+                self.ssh_failed.remove(&id);
             }
         }
         self.remove_tab(index)
@@ -1460,7 +1547,9 @@ impl App {
         let mut task = self.handle_message(message);
         // Keep the active tab visible in the tab bar
         // (not while dragging a tab: the strip would move under the mouse)
-        if before != (self.active, self.tabs.len(), self.window_width as i32) && self.dragging_tab.is_none() {
+        if before != (self.active, self.tabs.len(), self.window_width as i32)
+            && self.drag.as_ref().is_none_or(|d| !d.moved)
+        {
             let x = tabbar::scroll_offset(self.active, self.tabs.len(), self.window_width);
             task = task.chain(iced::widget::operation::scroll_to(
                 tabbar::SCROLL_ID,
@@ -1637,7 +1726,11 @@ impl App {
                         names.push("…".to_string());
                     }
                     let title = if count == 1 {
-                        tr!("Something is still running in 1 pane. Close anyway?", "In 1 Bereich läuft noch etwas. Trotzdem schließen?").to_string()
+                        tr!(
+                            "Something is still running in 1 pane. Close anyway?",
+                            "In 1 Bereich läuft noch etwas. Trotzdem schließen?"
+                        )
+                        .to_string()
                     } else {
                         trf!(
                             "Something is still running in {count} panes. Close anyway?",
@@ -1681,27 +1774,77 @@ impl App {
             Message::CloseTab(index) => return self.close_tab(index),
             Message::TabPressed(index) => {
                 self.select_tab(index);
-                self.dragging_tab = Some(index);
+                let count = self.tabs.len();
+                let grab = match self.tab_pointer {
+                    Some((i, x)) if i == index => x,
+                    _ => tabbar::tab_width(count, self.window_width) / 2.0,
+                };
+                self.drag = Some(TabDrag {
+                    index,
+                    grab,
+                    left: tabbar::tab_left(index, count, self.window_width),
+                    offset: tabbar::scroll_offset(index, count, self.window_width),
+                    moved: false,
+                });
             }
-            Message::TabHovered(hovered) => {
-                self.hovered_tab = hovered;
-                // Move a tab while the mouse is pressed
-                if let (Some(from), Some(to)) = (self.dragging_tab, hovered)
-                    && from != to
-                    && from < self.tabs.len()
-                    && to < self.tabs.len()
-                {
-                    let tab = self.tabs.remove(from);
-                    self.tabs.insert(to, tab);
-                    self.active = to;
-                    self.dragging_tab = Some(to);
+            Message::TabPointer(index, x) => self.tab_pointer = Some((index, x)),
+            Message::TabHovered(hovered) => self.hovered_tab = hovered,
+            Message::PointerMoved(position) => {
+                self.pointer = Some(position);
+                let count = self.tabs.len();
+                if let Some(drag) = &mut self.drag {
+                    // The tab hangs on the mouse; the others make room once it covers half of them
+                    let left = position.x + drag.offset - drag.grab;
+                    if !drag.moved && (left - drag.left).abs() < 4.0 {
+                        return Task::none();
+                    }
+                    drag.moved = true;
+                    drag.left = left;
+                    let target = tabbar::drop_index(left, count, self.window_width);
+                    if target != drag.index && drag.index < count {
+                        let tab = self.tabs.remove(drag.index);
+                        self.tabs.insert(target, tab);
+                        drag.index = target;
+                        self.active = target;
+                    }
                 }
             }
-            Message::MouseReleased => self.dragging_tab = None,
+            Message::PointerPressed => {
+                // A click next to the rename field takes the new name, like in Konsole
+                if let Some((index, _)) = &self.renaming {
+                    let count = self.tabs.len();
+                    let inside = self.pointer.is_none_or(|p| {
+                        let left = tabbar::tab_left(*index, count, self.window_width)
+                            - tabbar::scroll_offset(self.active, count, self.window_width);
+                        p.y < tabbar::BAR_HEIGHT
+                            && p.x >= left
+                            && p.x <= left + tabbar::tab_width(count, self.window_width)
+                    });
+                    if !inside {
+                        return self.update(Message::RenameSubmit);
+                    }
+                }
+            }
+            Message::MouseReleased => {
+                // After dragging, bring the strip in line with the active tab again
+                if self.drag.take().is_some_and(|d| d.moved) {
+                    let x = tabbar::scroll_offset(self.active, self.tabs.len(), self.window_width);
+                    return iced::widget::operation::scroll_to(
+                        tabbar::SCROLL_ID,
+                        iced::widget::scrollable::AbsoluteOffset { x: Some(x), y: None },
+                    );
+                }
+            }
             Message::WindowResized(size) => self.window_width = size.width,
             Message::TabBarScroll(delta) => {
                 let step = match delta {
-                    mouse::ScrollDelta::Lines { x, y } => if y != 0.0 { y } else { x },
+                    mouse::ScrollDelta::Lines { x, y } => {
+                        if y != 0.0 {
+                            y
+                        } else {
+                            x
+                        }
+                    }
                     mouse::ScrollDelta::Pixels { x, y } => (if y != 0.0 { y } else { x }) / 40.0,
                 };
                 self.tab_scroll += step;
@@ -1714,6 +1857,8 @@ impl App {
                 }
             }
             Message::StartRename(index) => {
+                self.drag = None;
+                self.pointer = None;
                 if let Some(tab) = self.tabs.get(index) {
                     let current = self.tab_label(tab);
                     self.renaming = Some((index, current));
@@ -1887,6 +2032,11 @@ impl App {
                     };
                     *target = value;
                     form.error = None;
+                }
+            }
+            Message::SshTogglePutty => {
+                if let Some(form) = self.ssh_panel.as_mut().and_then(|p| p.form.as_mut()) {
+                    form.putty_open = !form.putty_open;
                 }
             }
             Message::SshKey(label) => {
@@ -2154,6 +2304,10 @@ impl App {
     fn handle_notice(&mut self, id: u64, notice: &Notice) -> Task<Message> {
         match notice {
             Notice::Term(event) => self.handle_pty_event(id, event),
+            Notice::SshFailed { host } => {
+                self.ssh_failed.insert(id, host.clone());
+                Task::none()
+            }
             Notice::CommandStarted { command } => {
                 let dir = self.terminals.get(&id).and_then(Terminal::current_dir);
                 self.history.add(command, dir.as_deref());
@@ -2177,7 +2331,8 @@ impl App {
                 self.fire_hooks(id, hooks::Trigger::Finished, &ctx);
                 let limit = self.config.notify_after;
                 if limit > 0 && duration.as_secs() >= limit && (!self.window_focused || hidden) {
-                    let (title, body, icon) = command_message(command.as_deref().unwrap_or(tr!("Command", "Befehl")), *exit, *duration);
+                    let (title, body, icon) =
+                        command_message(command.as_deref().unwrap_or(tr!("Command", "Befehl")), *exit, *duration);
                     return self.desktop_notify(id, &title, &body, icon);
                 }
                 Task::none()
@@ -2234,6 +2389,7 @@ impl App {
             }
             TermEvent::ResetTitle => {
                 self.titles.remove(&id);
+                self.ssh_failed.remove(&id);
             }
             TermEvent::PtyWrite(text) => terminal.write(text.clone().into_bytes()),
             TermEvent::ClipboardStore(_, text) => return iced::clipboard::write(text.clone()),
@@ -2280,7 +2436,11 @@ impl App {
                     .map(|t| tabbar::TabInfo {
                         label: self.tab_label(t),
                         sync: t.sync,
-                        badge: t.badge,
+                        badge: if t.terminal_ids().iter().any(|id| self.ssh_failed.contains_key(id)) {
+                            Some(tabbar::Badge::Failed)
+                        } else {
+                            t.badge
+                        },
                         color: t.focused_terminal().and_then(|id| self.hook_color(id)),
                         ssh: t.focused_terminal().and_then(|id| self.ssh_info(id)).map(|(_, color)| color),
                     })
@@ -2289,6 +2449,7 @@ impl App {
                 hovered: self.hovered_tab,
                 renaming: self.renaming.as_ref().map(|(i, v)| (*i, v.as_str())),
                 window_width: self.window_width,
+                drag: self.drag.as_ref().filter(|d| d.moved).map(|d| (d.index, d.left)),
             },
             &self.theme,
         );
@@ -2456,6 +2617,9 @@ impl App {
         if self.confirm.is_some() {
             subscriptions.push(event::listen_with(confirm_keys));
         }
+        if self.drag.is_some() || self.renaming.is_some() {
+            subscriptions.push(event::listen_with(pointer_events));
+        }
         if self.palette.is_none() && self.ssh_panel.is_none() && self.confirm.is_none() {
             match self.ai.as_ref().map(|b| &b.state) {
                 Some(aiview::State::Preview) => subscriptions.push(event::listen_with(ai_keys)),
@@ -2493,6 +2657,15 @@ fn global_event(event: iced::Event, _status: event::Status, _window: window::Id)
             key: keyboard::Key::Named(keyboard::key::Named::Escape),
             ..
         }) => Some(Message::Escape),
+        _ => None,
+    }
+}
+
+/// Mouse position and clicks while a tab is dragged or renamed.
+fn pointer_events(event: iced::Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => Some(Message::PointerMoved(position)),
+        iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Message::PointerPressed),
         _ => None,
     }
 }
@@ -2571,9 +2744,15 @@ fn confirm_view<'a>(message: &'a str, closing: bool, theme: &'a Theme) -> Elemen
         )
     };
     let (hint, ok) = if closing {
-        (tr!("Y = close · N, Enter or Esc = cancel", "J = schließen · N, Enter oder Esc = abbrechen"), tr!("Close", "Schließen"))
+        (
+            tr!("Y = close · N, Enter or Esc = cancel", "J = schließen · N, Enter oder Esc = abbrechen"),
+            tr!("Close", "Schließen"),
+        )
     } else {
-        (tr!("Y = run · N, Enter or Esc = cancel", "J = ausführen · N, Enter oder Esc = abbrechen"), tr!("Run", "Ausführen"))
+        (
+            tr!("Y = run · N, Enter or Esc = cancel", "J = ausführen · N, Enter oder Esc = abbrechen"),
+            tr!("Run", "Ausführen"),
+        )
     };
     content = content.push(text(hint).font(widget::FONT).size(11).color(muted));
     content = content.push(
@@ -2789,7 +2968,12 @@ impl App {
                     // Selected command, otherwise the last finished one
                     let block = terminal.selected_block().or_else(|| {
                         let shell = terminal.shell();
-                        shell.blocks.iter().filter(|(_, b)| b.exit.is_some() && b.command.is_some()).map(|(id, _)| *id).max()
+                        shell
+                            .blocks
+                            .iter()
+                            .filter(|(_, b)| b.exit.is_some() && b.command.is_some())
+                            .map(|(id, _)| *id)
+                            .max()
                     });
                     (block.and_then(|b| block_prompt(terminal, b)), false)
                 }
@@ -2846,7 +3030,9 @@ impl App {
                 std::thread::spawn(move || {
                     let _ = tx.send(ai::ask(&settings, &prompt));
                 });
-                rx.await.unwrap_or_else(|_| Err(ai::Failure::Other(tr!("Request cancelled", "Anfrage abgebrochen").to_string())))
+                rx.await.unwrap_or_else(|_| {
+                    Err(ai::Failure::Other(tr!("Request cancelled", "Anfrage abgebrochen").to_string()))
+                })
             },
             move |result| Message::AiResult(request, result),
         )
@@ -2960,7 +3146,13 @@ impl App {
                 let keep = self.ai.as_ref().and_then(|b| b.prompt.clone());
                 match self.ai_settings() {
                     Ok(settings) if !settings.provider.needs_key() => {
-                        self.ai_message(id, tr!("AI", "KI"), aiview::State::Info(tr!("Ollama needs no key.", "Ollama braucht keinen Schlüssel.").to_string()));
+                        self.ai_message(
+                            id,
+                            tr!("AI", "KI"),
+                            aiview::State::Info(
+                                tr!("Ollama needs no key.", "Ollama braucht keinen Schlüssel.").to_string(),
+                            ),
+                        );
                     }
                     Ok(settings) => {
                         self.ai = Some(aiview::Bar {

@@ -8,6 +8,21 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.13.1
+
+Fixes from the second test round:
+
+- Emoji were empty on Fedora/Bazzite: "Noto Color Emoji" comes there only in the COLRv1 format,
+  which the renderer can't draw. Damast now checks the installed emoji fonts and falls back to
+  one it can draw (Twemoji or the monochrome Noto Emoji)
+- The active tab stands out like in Konsole: own background and a stronger line on top
+- Dragging a tab: it hangs on the mouse and the other tabs make room once it covers half of them
+- Renaming a tab: a click next to the field takes the new name (before, only Enter did)
+- SSH tabs whose connection failed keep the host name and show a red ✗ (before: "Shell")
+- SSH manager: the PuTTY note is one line now, the puttygen commands open on a click
+- hooks.toml: `enable` is accepted as well as `enabled`
+- With DAMAST_DEBUG=1 the log shows recognized shortcuts and what a paste got from the clipboard
+
 ## 0.13.0
 
 Stabilization, findings from the test plan:

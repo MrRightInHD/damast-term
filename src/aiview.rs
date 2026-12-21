@@ -20,7 +20,11 @@ pub enum State {
     Command(String),
     Error(String),
     /// Key missing or rejected
-    NeedKey { reason: Option<String>, input: String, saving: bool },
+    NeedKey {
+        reason: Option<String>,
+        input: String,
+        saving: bool,
+    },
     /// Short confirmation (e.g. key saved)
     Info(String),
 }
@@ -57,7 +61,11 @@ fn button_style(color: Color, fg: Color) -> impl Fn(&iced::Theme, button::Status
 }
 
 fn action<'a>(label: &'a str, message: Message, color: Color, fg: Color) -> Element<'a, Message> {
-    button(text(label).font(FONT).size(12)).padding(Padding::from([3, 10])).on_press(message).style(button_style(color, fg)).into()
+    button(text(label).font(FONT).size(12))
+        .padding(Padding::from([3, 10]))
+        .on_press(message)
+        .style(button_style(color, fg))
+        .into()
 }
 
 /// Models like to answer with Markdown, which nobody renders here.
@@ -67,7 +75,11 @@ fn plain(answer: &str) -> String {
         .map(|line| {
             let line = line.replace("**", "");
             let trimmed = line.trim_start();
-            match trimmed.strip_prefix("### ").or_else(|| trimmed.strip_prefix("## ")).or_else(|| trimmed.strip_prefix("# ")) {
+            match trimmed
+                .strip_prefix("### ")
+                .or_else(|| trimmed.strip_prefix("## "))
+                .or_else(|| trimmed.strip_prefix("# "))
+            {
                 Some(rest) if !trimmed.starts_with("#!") => rest.to_string(),
                 _ => line,
             }
@@ -104,9 +116,14 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
     .align_y(Alignment::Center);
 
     let scroll_text = |content: String, color: Color| {
-        scrollable(container(text(content).font(FONT).size(13).color(color)).padding(Padding { top: 2.0, right: 12.0, bottom: 2.0, left: 2.0 }))
-            .height(Length::Shrink)
-            .width(Length::Fill)
+        scrollable(container(text(content).font(FONT).size(13).color(color)).padding(Padding {
+            top: 2.0,
+            right: 12.0,
+            bottom: 2.0,
+            left: 2.0,
+        }))
+        .height(Length::Shrink)
+        .width(Length::Fill)
     };
 
     let body: Element<'a, Message> = match &bar.state {
@@ -137,9 +154,9 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
                         "This preview is shown only the first time per provider (ai_preview in config.toml).",
                         "Diese Vorschau kommt pro Anbieter nur beim ersten Mal (ai_preview in der config.toml)."
                     ))
-                        .font(FONT)
-                        .size(11)
-                        .color(muted),
+                    .font(FONT)
+                    .size(11)
+                    .color(muted),
                     Space::new().width(Length::Fill),
                     action(tr!("Cancel (Esc)", "Abbrechen (Esc)"), Message::AiClose, muted, fg),
                     action(tr!("Send (Enter)", "Senden (Enter)"), Message::AiSend, accent, fg),
@@ -150,7 +167,9 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
             .spacing(8)
             .into()
         }
-        State::Waiting => text(tr!("Waiting for the answer …", "Warte auf Antwort …")).font(FONT).size(13).color(muted).into(),
+        State::Waiting => {
+            text(tr!("Waiting for the answer …", "Warte auf Antwort …")).font(FONT).size(13).color(muted).into()
+        }
         State::Answer(answer) => column![
             scroll_text(plain(answer), fg),
             row![
@@ -224,9 +243,9 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
                     provider.label(),
                     provider.key_hint()
                 ))
-                    .font(FONT)
-                    .size(12)
-                    .color(fg),
+                .font(FONT)
+                .size(12)
+                .color(fg),
             );
             let mut input = text_input(tr!("Paste the key …", "Schlüssel einfügen …"), input)
                 .id(KEY_INPUT)
@@ -245,7 +264,11 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
                 row![
                     input,
                     action(
-                        if *saving { tr!("Saving …", "Speichere …") } else { tr!("Save (Enter)", "Speichern (Enter)") },
+                        if *saving {
+                            tr!("Saving …", "Speichere …")
+                        } else {
+                            tr!("Save (Enter)", "Speichern (Enter)")
+                        },
                         Message::AiKeySave,
                         accent,
                         fg

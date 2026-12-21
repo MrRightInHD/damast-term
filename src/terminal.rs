@@ -41,6 +41,8 @@ pub enum Notice {
     Reply(Vec<u8>),
     /// An output line matches an output hook (generation, hook, line)
     OutputMatch { generation: u64, hook: usize, line: String },
+    /// The SSH connection of an SSH tab failed (host)
+    SshFailed { host: String },
 }
 
 /// Message with the session ID.
@@ -365,8 +367,11 @@ impl Terminal {
             children.split_whitespace().next()?.parse().ok()?
         };
         let cmdline = std::fs::read(format!("/proc/{process}/cmdline")).unwrap_or_default();
-        let args: Vec<String> =
-            cmdline.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+        let args: Vec<String> = cmdline
+            .split(|b| *b == 0)
+            .filter(|a| !a.is_empty())
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect();
         let program = args
             .first()
             .and_then(|a| std::path::Path::new(a).file_name())

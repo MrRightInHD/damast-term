@@ -206,7 +206,8 @@ pub fn setup_kde(position: (i32, i32), size: (u32, u32)) -> Result<String, Strin
          Exec={}\nIcon=damast\nTerminal=false\nCategories=System;TerminalEmulator;\n",
         launch_command("--toggle")
     );
-    std::fs::write(&desktop, entry).map_err(|e| trf!("Could not write the launcher: {e}", "Starter nicht geschrieben: {e}"))?;
+    std::fs::write(&desktop, entry)
+        .map_err(|e| trf!("Could not write the launcher: {e}", "Starter nicht geschrieben: {e}"))?;
 
     // 2. KWin rule: top, no border, always on top, not in the taskbar and Alt+Tab
     let rules = kwin_rules_file();
@@ -240,8 +241,10 @@ pub fn setup_kde(position: (i32, i32), size: (u32, u32)) -> Result<String, Strin
     // 3. Open the shortcut settings (the user assigns the key there)
     let opened = host_command(&["systemsettings", "kcm_keys"]).spawn().is_ok();
 
-    let mut message =
-        String::from(tr!("KWin rule and launcher “Damast Drop-down” created.", "KWin-Regel und Starter „Damast Drop-down“ angelegt."));
+    let mut message = String::from(tr!(
+        "KWin rule and launcher “Damast Drop-down” created.",
+        "KWin-Regel und Starter „Damast Drop-down“ angelegt."
+    ));
     if !reloaded {
         message.push_str(tr!(
             " KWin could not be reloaded: the rule applies after your next login.",
@@ -350,7 +353,8 @@ pub fn autostart_enabled() -> bool {
 pub fn toggle_autostart() -> Result<bool, String> {
     let path = autostart_file();
     if path.exists() {
-        std::fs::remove_file(&path).map_err(|e| trf!("Could not remove autostart: {e}", "Autostart nicht entfernt: {e}"))?;
+        std::fs::remove_file(&path)
+            .map_err(|e| trf!("Could not remove autostart: {e}", "Autostart nicht entfernt: {e}"))?;
         return Ok(false);
     }
     let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
@@ -360,7 +364,8 @@ pub fn toggle_autostart() -> Result<bool, String> {
          Exec={}\nIcon=damast\nTerminal=false\nX-KDE-autostart-phase=2\n",
         launch_command("--dropdown --hidden")
     );
-    std::fs::write(&path, entry).map_err(|e| trf!("Could not create autostart: {e}", "Autostart nicht angelegt: {e}"))?;
+    std::fs::write(&path, entry)
+        .map_err(|e| trf!("Could not create autostart: {e}", "Autostart nicht angelegt: {e}"))?;
     Ok(true)
 }
 

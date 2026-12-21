@@ -192,7 +192,11 @@ pub fn view<'a>(search: &'a Search, ui: &'a Theme) -> Element<'a, Message> {
         (None, None) if !search.query.is_empty() => {
             text(tr!("No matches", "Keine Treffer")).font(FONT).size(12).color(to_iced(ui.ansi[1])).into()
         }
-        _ => text(tr!("Enter: up · Shift+Enter: down", "Enter: nach oben · Shift+Enter: nach unten")).font(FONT).size(11).color(muted).into(),
+        _ => text(tr!("Enter: up · Shift+Enter: down", "Enter: nach oben · Shift+Enter: nach unten"))
+            .font(FONT)
+            .size(11)
+            .color(muted)
+            .into(),
     };
 
     let bar = row![

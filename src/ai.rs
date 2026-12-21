@@ -21,7 +21,6 @@ pub enum Provider {
 }
 
 impl Provider {
-
     /// Provider from the config. `Ok(None)` = AI switched off.
     pub fn from_config(name: &str) -> Result<Option<Provider>, String> {
         match name {
@@ -148,9 +147,7 @@ pub fn system_name() -> String {
     std::fs::read_to_string("/etc/os-release")
         .ok()
         .and_then(|text| {
-            text.lines()
-                .find_map(|l| l.strip_prefix("PRETTY_NAME="))
-                .map(|v| v.trim_matches('"').to_string())
+            text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string())
         })
         .unwrap_or_else(|| "Linux".to_string())
 }
@@ -418,16 +415,15 @@ pub fn ask(settings: &Settings, prompt: &Prompt) -> Result<String, Failure> {
     }
     let mut response = request.send(body.to_string()).map_err(|e| Failure::Other(connection_error(settings, e)))?;
     let status = response.status().as_u16();
-    let content_type = response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
-    let text = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| Failure::Other(trf!("Cannot read the answer from {}: {e}", "Antwort von {} nicht lesbar: {e}", settings.provider.label())))?;
+    let content_type =
+        response.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+    let text = response.body_mut().read_to_string().map_err(|e| {
+        Failure::Other(trf!(
+            "Cannot read the answer from {}: {e}",
+            "Antwort von {} nicht lesbar: {e}",
+            settings.provider.label()
+        ))
+    })?;
     if status == 401 || status == 403 {
         return Err(Failure::BadKey(trf!(
             "{} rejects the key ({status}): {}",
@@ -445,7 +441,10 @@ pub fn ask(settings: &Settings, prompt: &Prompt) -> Result<String, Failure> {
         );
         if (status == 400 || status == 404) && text.to_lowercase().contains("model") {
             let hint = if settings.provider == Provider::Ollama {
-                tr!(" (Ollama: load the model with “ollama pull <name>”)", " (bei Ollama: Modell mit „ollama pull <name>“ laden)")
+                tr!(
+                    " (Ollama: load the model with “ollama pull <name>”)",
+                    " (bei Ollama: Modell mit „ollama pull <name>“ laden)"
+                )
             } else {
                 ""
             };

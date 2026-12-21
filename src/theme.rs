@@ -212,7 +212,9 @@ fn parse_hex(value: &str) -> Result<Rgb, String> {
     if hex.len() != 6 {
         return Err(trf!("Color \"{value}\" must look like #rrggbb", "Farbe \"{value}\" muss die Form #rrggbb haben"));
     }
-    u32::from_str_radix(hex, 16).map(rgb).map_err(|_| trf!("Color \"{value}\" is invalid", "Farbe \"{value}\" ist ungültig"))
+    u32::from_str_radix(hex, 16)
+        .map(rgb)
+        .map_err(|_| trf!("Color \"{value}\" is invalid", "Farbe \"{value}\" ist ungültig"))
 }
 
 /// Loads a theme from a TOML file. The file name is the technical name.

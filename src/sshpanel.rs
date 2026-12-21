@@ -47,6 +47,8 @@ pub struct Form {
     pub group: String,
     pub color: Option<String>,
     pub error: Option<String>,
+    /// PuTTY conversion commands shown
+    pub putty_open: bool,
 }
 
 pub struct Panel {
@@ -148,6 +150,7 @@ impl Panel {
                     group: m.group.unwrap_or_default(),
                     color: m.color,
                     error: None,
+                    putty_open: false,
                 }
             }
             None => Form { editable: true, ..Default::default() },
@@ -173,11 +176,18 @@ impl Form {
             return Err(trf!("A host \"{alias}\" already exists", "Einen Host \"{alias}\" gibt es schon"));
         }
         if self.editable && self.hostname.trim().is_empty() {
-            return Err(tr!("Please enter the address (IP or hostname)", "Bitte die Adresse (IP oder Hostname) eingeben").into());
+            return Err(tr!(
+                "Please enter the address (IP or hostname)",
+                "Bitte die Adresse (IP oder Hostname) eingeben"
+            )
+            .into());
         }
         let port = match self.port.trim() {
             "" => None,
-            p => Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or(tr!("The port must be a number from 1 to 65535", "Der Port muss eine Zahl von 1 bis 65535 sein"))?),
+            p => Some(p.parse::<u16>().ok().filter(|p| *p > 0).ok_or(tr!(
+                "The port must be a number from 1 to 65535",
+                "Der Port muss eine Zahl von 1 bis 65535 sein"
+            ))?),
         };
         let filled = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
         Ok(Host {
@@ -277,9 +287,9 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
             "Enter: new tab · Ctrl+Enter: side by side · Ctrl+N: new · Ctrl+E: edit · Esc",
             "Enter: neuer Tab · Strg+Enter: daneben · Strg+N: neu · Strg+E: bearbeiten · Esc"
         ))
-            .font(FONT)
-            .size(11)
-            .color(muted),
+        .font(FONT)
+        .size(11)
+        .color(muted),
     ]
     .spacing(4);
 
@@ -394,12 +404,13 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     ]
     .spacing(8);
 
-    let panel_view =
-        container(column![header, search, scrollable(list).id(LIST).height(Length::Fill).spacing(8), buttons].spacing(12))
-            .padding(16)
-            .width(520)
-            .max_height(LIST_HEIGHT + 160.0)
-            .style(panel_style(ui));
+    let panel_view = container(
+        column![header, search, scrollable(list).id(LIST).height(Length::Fill).spacing(8), buttons].spacing(12),
+    )
+    .padding(16)
+    .width(520)
+    .max_height(LIST_HEIGHT + 160.0)
+    .style(panel_style(ui));
 
     overlay(panel_view.into(), Message::SshClose)
 }
@@ -423,16 +434,15 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         input
     };
 
-    let title = if form.original.is_some() { tr!("Edit host", "Host bearbeiten") } else { tr!("New host", "Neuer Host") };
+    let title =
+        if form.original.is_some() { tr!("Edit host", "Host bearbeiten") } else { tr!("New host", "Neuer Host") };
     let mut content = column![text(title).font(FONT).size(15).color(fg)].spacing(10);
     if !form.editable {
         content = content.push(
-            text(
-                tr!(
-                    "Defined in your ~/.ssh/config. Change the connection details there; group and color still apply.",
-                    "Steht in deiner ~/.ssh/config. Verbindungsdaten bitte dort ändern, Gruppe und Farbe gelten trotzdem."
-                ),
-            )
+            text(tr!(
+                "Defined in your ~/.ssh/config. Change the connection details there; group and color still apply.",
+                "Steht in deiner ~/.ssh/config. Verbindungsdaten bitte dort ändern, Gruppe und Farbe gelten trotzdem."
+            ))
             .font(FONT)
             .size(11)
             .color(muted),
@@ -457,8 +467,11 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         ]
         .spacing(10),
     );
-    content =
-        content.push(labeled(tr!("User", "Benutzer"), input(None, "root", &form.user, Field::User, form.editable).into(), muted));
+    content = content.push(labeled(
+        tr!("User", "Benutzer"),
+        input(None, "root", &form.user, Field::User, form.editable).into(),
+        muted,
+    ));
 
     // Key: choose from ~/.ssh (only the path is stored)
     let mut options: Vec<String> = vec![no_key_label().to_string()];
@@ -485,20 +498,34 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
             .iter()
             .map(|k| format!("puttygen {} -O private-openssh -o {}", k.path, k.path.trim_end_matches(".ppk")))
             .collect();
-        let hint = if selected_putty.is_some() {
+        // One short line; the commands only after a click (they can fill half the window)
+        let summary = if selected_putty.is_some() {
             tr!(
-                "ssh cannot use PuTTY keys directly. Convert it once, then select the new key:",
-                "PuTTY-Schlüssel kann ssh nicht direkt nutzen. Einmal umwandeln und dann den neuen Schlüssel auswählen:"
+                "PuTTY key: ssh can't use it, convert it once",
+                "PuTTY-Schlüssel: ssh kann ihn nicht nutzen, einmal umwandeln"
             )
+            .to_string()
+        } else if commands.len() == 1 {
+            tr!("1 PuTTY key found, not usable by ssh", "1 PuTTY-Schlüssel gefunden, für ssh nicht nutzbar").to_string()
         } else {
-            tr!(
-                "PuTTY keys (.ppk) are not listed because ssh cannot use them. Convert them once to use them here:",
-                "PuTTY-Schlüssel (.ppk) stehen nicht in der Liste, weil ssh sie nicht nutzen kann. Einmal umwandeln, dann erscheinen sie hier:"
-            )
+            let n = commands.len();
+            trf!("{n} PuTTY keys found, not usable by ssh", "{n} PuTTY-Schlüssel gefunden, für ssh nicht nutzbar")
         };
+        let arrow = if form.putty_open { "▾" } else { "▸" };
+        let action = if form.putty_open { tr!("hide", "ausblenden") } else { tr!("convert", "umwandeln") };
+        let warn = to_iced(ui.sync);
         content = content.push(
-            text(format!("{hint}\n{}", commands.join("\n"))).font(FONT).size(11).color(to_iced(ui.sync)),
+            iced::widget::mouse_area(text(format!("{summary} · {action} {arrow}")).font(FONT).size(11).color(warn))
+                .on_press(Message::SshTogglePutty)
+                .interaction(iced::mouse::Interaction::Pointer),
         );
+        if form.putty_open {
+            let help = tr!(
+                "Run once in a terminal, then the new key shows up in the list:",
+                "Einmal im Terminal ausführen, dann steht der neue Schlüssel in der Liste:"
+            );
+            content = content.push(text(format!("{help}\n{}", commands.join("\n"))).font(FONT).size(11).color(muted));
+        }
     }
 
     content = content.push(labeled(
@@ -544,7 +571,10 @@ fn form_view<'a>(form: &'a Form, keys: &'a [Key], ui: &'a Theme) -> Element<'a, 
         );
     }
     content = content.push(labeled(
-        tr!("Color (tab and frame, e.g. red for important servers)", "Farbe (Tab und Rahmen, z. B. Rot für wichtige Server)"),
+        tr!(
+            "Color (tab and frame, e.g. red for important servers)",
+            "Farbe (Tab und Rahmen, z. B. Rot für wichtige Server)"
+        ),
         colors.into(),
         muted,
     ));

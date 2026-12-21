@@ -373,17 +373,16 @@ pub fn ensure_exists() {
         ];
         let mut updated = text.trim_end().to_string();
         for (key, en, de) in sections.iter() {
-            if text.lines().any(|l| l.trim_start().starts_with(&format!("{key} ")) || l.trim_start().starts_with(&format!("{key}="))) {
+            if text.lines().any(|l| {
+                l.trim_start().starts_with(&format!("{key} ")) || l.trim_start().starts_with(&format!("{key}="))
+            }) {
                 continue;
             }
             let start = tr!(*en, *de);
             let Some(from) = template.find(start) else { continue };
             // The section ends at the next section marker (or the next "# ---" line)
             let rest = &template[from + start.len()..];
-            let to = rest
-                .find("\n# ---")
-                .map(|i| from + start.len() + i)
-                .unwrap_or(template.len());
+            let to = rest.find("\n# ---").map(|i| from + start.len() + i).unwrap_or(template.len());
             // Leave out keys the file already has (otherwise TOML reports a duplicate key)
             let has_key = |line: &str| {
                 let line = line.trim_start();
@@ -450,7 +449,8 @@ colors = [
 
 /// Loads the config. On an error an understandable message is returned.
 pub fn load() -> Result<Config, String> {
-    let text = std::fs::read_to_string(path()).map_err(|e| trf!("Cannot read config: {e}", "Config nicht lesbar: {e}"))?;
+    let text =
+        std::fs::read_to_string(path()).map_err(|e| trf!("Cannot read config: {e}", "Config nicht lesbar: {e}"))?;
     toml::from_str::<Config>(&text).map(Config::sanitize).map_err(|e| describe_error(&text, &e))
 }
 
