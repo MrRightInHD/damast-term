@@ -297,7 +297,8 @@ fn decode_raw(data: &[u8], format: u32, w: u32, h: u32) -> Result<Decoded, Strin
         32 if data.len() >= pixels * 4 => image::RgbaImage::from_raw(w, h, data[..pixels * 4].to_vec()),
         24 if data.len() >= pixels * 3 => {
             let mut rgba = Vec::with_capacity(pixels * 4);
-            for px in data[..pixels * 3].chunks_exact(3) {
+            let (rgb, _) = data[..pixels * 3].as_chunks::<3>();
+            for px in rgb {
                 rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
             }
             image::RgbaImage::from_raw(w, h, rgba)
