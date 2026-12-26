@@ -30,6 +30,7 @@ pub enum Command {
     EditHooks,
     Language(&'static str),
     About,
+    ReportBug,
     AiSetKey,
     AiDeleteKey,
 }

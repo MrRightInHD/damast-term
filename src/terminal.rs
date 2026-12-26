@@ -165,13 +165,14 @@ impl Terminal {
         env.insert("TERM_PROGRAM".to_string(), "damast".to_string());
         env.insert("TERM_PROGRAM_VERSION".to_string(), env!("CARGO_PKG_VERSION").to_string());
 
-        let options = tty::Options {
-            shell: launch.shell,
-            working_directory: cwd.or_else(|| std::env::var_os("HOME").map(Into::into)),
-            drain_on_exit: false,
-            env,
-            ..Default::default()
-        };
+        // The shell takes PWD from its environment when it names the same folder. Damast's own
+        // PWD may be the real path (/var/home/… on Bazzite), then prompts show "max" instead of "~".
+        let working_directory = cwd.or_else(|| std::env::var_os("HOME").map(Into::into)).map(below_home);
+        if let Some(dir) = &working_directory {
+            env.insert("PWD".to_string(), dir.display().to_string());
+        }
+        let options =
+            tty::Options { shell: launch.shell, working_directory, drain_on_exit: false, env, ..Default::default() };
 
         let wakeup_pending = Arc::new(AtomicBool::new(false));
         let proxy = EventProxy { id, sender: sender.clone(), wakeup_pending: wakeup_pending.clone() };

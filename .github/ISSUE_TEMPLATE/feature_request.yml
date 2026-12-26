@@ -1,0 +1,24 @@
+name: Feature request
+description: An idea for Damast
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? What would you use it for?
+      description: The use case helps more than the solution.
+    validations:
+      required: true
+
+  - type: input
+    id: elsewhere
+    attributes:
+      label: Seen in another terminal? (optional)
+      placeholder: "kitty, WezTerm, Warp, iTerm2, Konsole …"

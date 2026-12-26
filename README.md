@@ -1,5 +1,10 @@
 # Damast
 
+[![CI](https://github.com/MrRightInHD/damast-term/actions/workflows/ci.yml/badge.svg)](https://github.com/MrRightInHD/damast-term/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/MrRightInHD/damast-term)](https://github.com/MrRightInHD/damast-term/releases/latest)
+![Platform](https://img.shields.io/badge/platform-Linux-informational)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+
 A terminal that combines the best of many terminals in one.
 
 Like Damascus steel, forged from many layers into a single blade: Damast brings together ideas
@@ -10,17 +15,47 @@ an SSH manager, and a Guake-style drop-down – in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> Status: early development (v0.13), used daily on Bazzite (KDE Plasma, Wayland).
-> Linux first, other platforms later.
+> **Public beta (v0.14).** Used daily on Bazzite (KDE Plasma, Wayland). Linux x86_64 only for now.
+> Found a bug? Command palette (Ctrl+Shift+P) → "Report a bug", or [open an issue](https://github.com/MrRightInHD/damast-term/issues/new/choose).
 
 ![Damast: command blocks, splits, suggestions](docs/screenshots/main.png)
 
 ## Installing
 
-There are no prebuilt downloads yet, so Damast is built from source. That takes a few minutes
-the first time. Everything installs for your user only (`~/.local`), no root needed for Damast itself.
+Download the latest release and install it for your user (`~/.local`, no root needed):
 
-### 1. Tools
+```bash
+curl -LO https://github.com/MrRightInHD/damast-term/releases/latest/download/damast-linux-x86_64.tar.gz
+tar -xzf damast-linux-x86_64.tar.gz
+cd damast-linux-x86_64
+./damast install
+```
+
+This copies the program to `~/.local/bin` and adds the icon and a start menu entry. Damast is now
+in your start menu. Settings live in `~/.config/damast/config.toml` (Ctrl+Shift+P → "Open settings").
+
+Works on current distributions with glibc 2.35 or newer: Fedora, Bazzite, Silverblue/Kinoite,
+Ubuntu 22.04+, Debian 12+, Arch and others. On immutable systems (Bazzite, Silverblue) install
+directly on the host, no Distrobox needed.
+
+To check the download: get `damast-linux-x86_64.tar.gz.sha256` from the
+[release page](https://github.com/MrRightInHD/damast-term/releases/latest) and run
+`sha256sum -c damast-linux-x86_64.tar.gz.sha256`.
+
+### Update
+
+Close Damast, then run the same four commands again. Your settings stay.
+The installed version is shown in the command palette → "About Damast".
+
+### Uninstall
+
+```bash
+damast uninstall
+```
+
+Removes the program, icon and start menu entry. Your settings in `~/.config/damast` stay.
+
+### Build from source
 
 You need Rust, git and a C compiler. No other development packages are required.
 
@@ -51,56 +86,16 @@ distrobox enter rust-dev
 sudo dnf install gcc git
 ```
 
-Then install Rust (all systems, see [rustup.rs](https://rustup.rs)):
+Then install Rust (all systems, see [rustup.rs](https://rustup.rs)), build and install:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source ~/.cargo/env
-```
-
-### 2. Download and build
-
-```bash
 git clone https://github.com/MrRightInHD/damast-term.git
 cd damast-term
 cargo build --release
+./target/release/damast install     # on immutable systems: run this on the host
 ```
-
-### 3. Install
-
-```bash
-./target/release/damast install
-```
-
-This copies the program to `~/.local/bin`, adds the icon and a start menu entry.
-On immutable systems run this step on the host (not in the Distrobox), so Damast starts your
-normal system shell:
-
-```bash
-~/damast-term/target/release/damast install
-```
-
-Damast is now in your start menu. Settings live in `~/.config/damast/config.toml`
-(Ctrl+Shift+P → "Open settings").
-
-### Update
-
-```bash
-cd damast-term
-git pull
-cargo build --release
-./target/release/damast install     # on immutable systems: on the host
-```
-
-Close Damast before installing, then start it again.
-
-### Uninstall
-
-```bash
-damast uninstall
-```
-
-Removes the program, icon and start menu entry. Your settings in `~/.config/damast` stay.
 
 ### Optional
 
@@ -365,13 +360,16 @@ release build (`cargo build --release`, then `target/release/damast`).
 
 ## Development
 
-Requires Rust (stable) and a C compiler (see [Installing](#installing)).
+Requires Rust (stable) and a C compiler (see [Build from source](#build-from-source)).
 
 ```bash
 cargo run            # start a development build
 cargo test           # run the tests
 DAMAST_DEBUG=1 cargo run   # with diagnostic output on stderr
 ```
+
+Releases: push a tag like `v0.14.0` and GitHub Actions builds the download and the release page
+(`.github/workflows/release.yml`). The version in `Cargo.toml` must match the tag.
 
 For screenshots, `scripts/screenshot-demo.sh` starts Damast in a clean demo environment
 (`~/damast-demo`: demo SSH hosts, a demo project, no personal data).
@@ -396,21 +394,16 @@ chmod 600 ~/.ssh/key
 
 ## Roadmap
 
-- ~~v0.1 Single terminal~~ done
-- ~~v0.2 Tabs, splits, sync input~~ done
-- ~~v0.3 Themes and configuration~~ done
-- ~~v0.4 Shell integration (command blocks, highlighting, suggestions)~~ done
-- ~~v0.5 SSH manager based on `~/.ssh/config`~~ done
-- ~~v0.6 Command palette, search, notifications, session restore~~ done
-- ~~v0.7 Drop-down mode~~ done
-- ~~v0.8 Images (Kitty, Sixel, iTerm2)~~ done
-- ~~v0.9 Hooks~~ done
-- ~~v0.10 AI assistance (Ollama, Claude, OpenAI)~~ done
-- ~~v0.11 English UI, German as an option (follows the system language)~~ done
-- ~~v0.12 Release preparation (license, About, screenshots, install guide)~~ done
-- v0.13 Stabilization: bug fixes from daily use, no new features
-- v0.14 Public Linux beta: automatic builds, prebuilt downloads
-- Later: other platforms (macOS, Windows), with help from testers
+- [x] **v0.14** – Public beta for Linux (you are here)
+- [ ] **v0.15** – macOS
+- [ ] **Later** – Windows
+
+Ideas for later (no promises):
+- Choose the monitor for the drop-down terminal
+- SVG images in `damast show`
+
+Missing something? [Open a feature request](https://github.com/MrRightInHD/damast-term/issues/new?template=feature_request.yml).
+Release history: [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

@@ -1,0 +1,55 @@
+# Builds the Linux download and creates the GitHub release when a version tag is pushed:
+#   git tag v0.14.0 && git push --tags
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    # Built on Ubuntu 22.04 (glibc 2.35) so the binary also runs on older distributions
+    container: ubuntu:22.04
+    steps:
+      - name: Build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake pkg-config curl ca-certificates git
+
+      - uses: actions/checkout@v5
+
+      - name: Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Version matches the tag
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --locked --release
+
+      - name: Package
+        run: scripts/package.sh "$VERSION"
+
+      - name: Release notes
+        run: scripts/release-notes.sh "$VERSION" > release-notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Damast ${{ env.VERSION }} (beta)
+          body_path: release-notes.md
+          files: dist/*

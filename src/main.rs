@@ -761,6 +761,12 @@ impl App {
             "about info version license lizenz über",
             Command::About,
         ));
+        entries.push(Entry::new(
+            tr!("Report a bug", "Fehler melden"),
+            "",
+            "bug report issue github feedback fehler problem melden",
+            Command::ReportBug,
+        ));
         // Language: the current setting is marked
         let current_language = self.config.language.as_str();
         for (value, label) in [
@@ -896,6 +902,13 @@ impl App {
                 Task::none()
             }
             Command::About => self.update(Message::ShowAbout),
+            Command::ReportBug => {
+                let shell = std::path::Path::new(&self.config.shell)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.update(Message::OpenUrl(about::bug_report_url(&shell)))
+            }
             Command::AiSetKey => self.update(Message::AiSetKey),
             Command::AiDeleteKey => self.update(Message::AiDeleteKey),
             Command::EditHooks => {

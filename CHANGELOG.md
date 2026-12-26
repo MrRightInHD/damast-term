@@ -8,6 +8,20 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.14.0
+
+First public beta for Linux.
+
+- Prebuilt download for Linux x86_64 on the release page, built automatically by GitHub Actions
+  (glibc 2.35 or newer). Install with `./damast install`, no Rust needed
+- Every push is checked automatically: formatting, lints, tests and a build
+- Command palette → "Report a bug" opens the bug report form on GitHub with version,
+  distribution, desktop and shell filled in. Nothing is sent until you submit the form
+- Issue forms for bugs and feature requests, private reporting for security problems (SECURITY.md)
+- Prompts show "~" for the home folder again on systems where /home links to /var/home
+  (Bazzite, Silverblue). Before, styles like "arrow" showed the user name instead
+- README: download first, building from source below, new roadmap
+
 ## 0.13.1
 
 Fixes from the second test round:

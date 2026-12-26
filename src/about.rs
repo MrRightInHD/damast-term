@@ -98,3 +98,56 @@ pub fn view<'a>(ui: &'a Theme) -> Element<'a, Message> {
     let panel = container(content).padding(20).width(460).style(crate::sshpanel::panel_style(ui));
     crate::sshpanel::overlay(panel.into(), Message::CloseAbout)
 }
+
+/// Bug report form on GitHub with version, system, desktop and shell filled in.
+/// Only these four go into the link; nothing is sent until the user submits the form.
+pub fn bug_report_url(shell: &str) -> String {
+    let system = std::fs::read_to_string("/etc/os-release")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string())
+        })
+        .unwrap_or_default();
+    let desktop = match (std::env::var("XDG_CURRENT_DESKTOP"), std::env::var("XDG_SESSION_TYPE")) {
+        (Ok(d), Ok(s)) => format!("{d} ({s})"),
+        (Ok(d), Err(_)) => d,
+        (Err(_), Ok(s)) => s,
+        _ => String::new(),
+    };
+    let shell = if shell.is_empty() {
+        std::env::var("SHELL").ok().and_then(|s| s.rsplit('/').next().map(str::to_string)).unwrap_or_default()
+    } else {
+        shell.to_string()
+    };
+    format!(
+        "{REPOSITORY}/issues/new?template=bug_report.yml&version={}&system={}&desktop={}&shell={}",
+        encode(env!("CARGO_PKG_VERSION")),
+        encode(&system),
+        encode(&desktop),
+        encode(&shell)
+    )
+}
+
+/// Percent-encoding for a query value
+fn encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn report_url() {
+        assert_eq!(super::encode("KDE (wayland) ä"), "KDE%20%28wayland%29%20%C3%A4");
+        let url = super::bug_report_url("bash");
+        assert!(url.contains("template=bug_report.yml"));
+        assert!(url.contains("&shell=bash"));
+        assert!(url.contains(&format!("version={}", env!("CARGO_PKG_VERSION"))));
+    }
+}

@@ -1,0 +1,75 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! Please check the [open issues](https://github.com/MrRightInHD/damast-term/issues) first, maybe it's already known.
+        Tip: the command palette (Ctrl+Shift+P) → "Report a bug" opens this form with version, system, desktop and shell filled in.
+        **Don't paste passwords, API keys or real server addresses.**
+
+  - type: input
+    id: version
+    attributes:
+      label: Damast version
+      description: Command palette → "About Damast", or `damast --help`
+      placeholder: "0.14.0"
+    validations:
+      required: true
+
+  - type: input
+    id: system
+    attributes:
+      label: Distribution
+      placeholder: "Bazzite 43, Fedora 43, Ubuntu 24.04, Arch …"
+    validations:
+      required: true
+
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop
+      placeholder: "KDE (wayland), GNOME (x11) …"
+    validations:
+      required: true
+
+  - type: input
+    id: shell
+    attributes:
+      label: Shell
+      placeholder: "bash, zsh, fish …"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a new tab
+        2. Split side by side
+        3. …
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Debug output (optional)
+      description: Close Damast, start it with `DAMAST_DEBUG=1 damast` from another terminal and paste the output here.
+      render: text
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots (optional)
+      description: Drag images in here.
