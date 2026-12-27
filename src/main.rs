@@ -97,7 +97,7 @@ fn main() -> iced::Result {
             println!(
                 "Damast {version}\n\n  damast               normales Fenster\n  damast --dropdown    Drop-down-Instanz starten\n  \
                  damast --toggle      Drop-down ein-/ausblenden (startet es bei Bedarf)\n  damast --dropdown --hidden\n                       \
-                 Drop-down unsichtbar starten (Autostart)\n  damast show BILD     Bild im Terminal anzeigen\n  \
+                 Drop-down unsichtbar starten (Autostart)\n  damast --workdir ORDNER\n                       in einem Ordner starten\n  damast show BILD     Bild im Terminal anzeigen\n  \
                  damast install       Programm, Icon und Startmenü-Eintrag einrichten\n  \
                  damast uninstall     wieder entfernen\n\n  Lizenz: {}   {}",
                 about::LICENSE,
@@ -107,7 +107,7 @@ fn main() -> iced::Result {
             println!(
                 "Damast {version}\n\n  damast               normal window\n  damast --dropdown    start the drop-down instance\n  \
                  damast --toggle      show/hide the drop-down (starts it if needed)\n  damast --dropdown --hidden\n                       \
-                 start the drop-down hidden (autostart)\n  damast show IMAGE    show an image in the terminal\n  \
+                 start the drop-down hidden (autostart)\n  damast --workdir DIR start in a folder\n  damast show IMAGE    show an image in the terminal\n  \
                  damast install       set up program, icon and menu entry\n  \
                  damast uninstall     remove them again\n\n  License: {}   {}",
                 about::LICENSE,
@@ -148,11 +148,14 @@ fn main() -> iced::Result {
     // On Wayland the window does not learn how large the screen is: ask KDE
     let screen = if mode == dropdown::Mode::Dropdown { dropdown::primary_screen() } else { None };
     debug_log!("primary screen according to KDE: {screen:?}");
+    let start_dir = if mode == dropdown::Mode::Normal { start_dir(&args) } else { None };
+    debug_log!("start folder: {start_dir:?}");
 
     iced::daemon(
         move || {
             let mut app = App::new(config.clone(), error.clone(), mode);
             app.screen = screen;
+            app.start_dir = start_dir.clone();
             let task = if hidden { Task::none() } else { app.open_window() };
             (app, task)
         },
@@ -336,6 +339,9 @@ struct App {
     window_width: f32,
     /// Accumulated wheel movement for switching tabs (touchpads send small steps)
     tab_scroll: f32,
+    /// Folder Damast was asked to open in ("Open terminal here", --workdir): one tab there,
+    /// no session restore, and this window doesn't overwrite the saved session
+    start_dir: Option<PathBuf>,
     drag: Option<TabDrag>,
     /// SSH tabs whose connection failed (session -> host): named after the host, red ✗
     ssh_failed: HashMap<u64, String>,
@@ -453,6 +459,7 @@ impl App {
             hovered_tab: None,
             window_width: initial_window_size().width,
             tab_scroll: 0.0,
+            start_dir: None,
             drag: None,
             ssh_failed: HashMap::new(),
             tab_pointer: None,
@@ -1060,7 +1067,7 @@ impl App {
     }
 
     fn save_session(&mut self) {
-        if !self.config.restore_session || self.tabs.is_empty() {
+        if !self.config.restore_session || self.tabs.is_empty() || self.start_dir.is_some() {
             return;
         }
         let session = self.capture_session();
@@ -1627,6 +1634,14 @@ impl App {
         match message {
             Message::PtyReady(sender) => {
                 self.sender = Some(sender);
+                if self.tabs.is_empty()
+                    && let Some(dir) = self.start_dir.clone()
+                    && let Some(id) = self.spawn_command(Some(dir), None)
+                {
+                    let (panes, focus) = pane_grid::State::new(id);
+                    self.tabs.push(Tab { panes, focus, name: None, sync: false, badge: None });
+                    self.active = 0;
+                }
                 if self.tabs.is_empty()
                     && self.config.restore_session
                     && let Some(saved) = session::load(&shell::state_dir(), self.session_file())
@@ -2672,6 +2687,34 @@ fn global_event(event: iced::Event, _status: event::Status, _window: window::Id)
         }) => Some(Message::Escape),
         _ => None,
     }
+}
+
+/// Folder to start in: `--workdir DIR` (also `--working-directory`, `-d`), or the folder Damast
+/// was started in when that isn't the home folder (KDE's "Open terminal here" does it this way).
+fn start_dir(args: &[String]) -> Option<PathBuf> {
+    let explicit = args.iter().enumerate().find_map(|(i, arg)| {
+        for flag in ["--workdir", "--working-directory"] {
+            if let Some(value) = arg.strip_prefix(flag).and_then(|rest| rest.strip_prefix('=')) {
+                return Some(value.to_string());
+            }
+        }
+        matches!(arg.as_str(), "--workdir" | "--working-directory" | "-d").then(|| args.get(i + 1).cloned()).flatten()
+    });
+    let dir = match explicit {
+        Some(dir) => PathBuf::from(dir),
+        None => {
+            let cwd = std::env::current_dir().ok()?;
+            let home = dirs::home_dir()?;
+            let same = |a: &std::path::Path, b: &std::path::Path| {
+                a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
+            };
+            if same(&cwd, &home) || cwd == std::path::Path::new("/") {
+                return None;
+            }
+            cwd
+        }
+    };
+    dir.is_dir().then(|| terminal::below_home(dir))
 }
 
 /// Mouse position and clicks while a tab is dragged or renamed.

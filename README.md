@@ -42,6 +42,10 @@ To check the download: get `damast-linux-x86_64.tar.gz.sha256` from the
 [release page](https://github.com/MrRightInHD/damast-term/releases/latest) and run
 `sha256sum -c damast-linux-x86_64.tar.gz.sha256`.
 
+To make Damast the terminal KDE opens (desktop menu "Open terminal", Dolphin's "Open terminal
+here"): System Settings → Default Applications → Terminal emulator → Damast. Already running
+programs like Plasma and Dolphin pick it up after a restart or a new login.
+
 ### Update
 
 Close Damast, then run the same four commands again. Your settings stay.

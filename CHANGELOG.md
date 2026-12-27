@@ -8,6 +8,13 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.14.1
+
+- "Open terminal here" (Dolphin, Shift+F4) and other launchers that start Damast in a folder:
+  Damast opens one tab in that folder instead of restoring the last session. Such a window
+  doesn't overwrite the saved session either. Also works with `damast --workdir DIR`
+  (or `--working-directory`, `-d`) and when you start `damast` from a shell in a folder
+
 ## 0.14.0
 
 First public beta for Linux.
