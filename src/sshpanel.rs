@@ -284,8 +284,16 @@ pub fn view<'a>(panel: &'a Panel, meta: &'a Meta, ui: &'a Theme) -> Element<'a, 
     let header = column![
         text(tr!("SSH connections", "SSH-Verbindungen")).font(FONT).size(15).color(fg),
         text(tr!(
-            "Enter: new tab · Ctrl+Enter: side by side · Ctrl+N: new · Ctrl+E: edit · Esc",
-            "Enter: neuer Tab · Strg+Enter: daneben · Strg+N: neu · Strg+E: bearbeiten · Esc"
+            if cfg!(target_os = "macos") {
+                "Enter: new tab · ⌘↩: side by side · ⌘N: new · ⌘E: edit · Esc"
+            } else {
+                "Enter: new tab · Ctrl+Enter: side by side · Ctrl+N: new · Ctrl+E: edit · Esc"
+            },
+            if cfg!(target_os = "macos") {
+                "Enter: neuer Tab · ⌘↩: daneben · ⌘N: neu · ⌘E: bearbeiten · Esc"
+            } else {
+                "Enter: neuer Tab · Strg+Enter: daneben · Strg+N: neu · Strg+E: bearbeiten · Esc"
+            }
         ))
         .font(FONT)
         .size(11)

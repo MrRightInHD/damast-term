@@ -329,24 +329,12 @@ pub const COLORS: &[&str] = &["red", "orange", "yellow", "green", "cyan", "blue"
 
 /// Target of the ssh currently running in the foreground of a shell (also typed by hand).
 pub fn foreground_target(shell_pid: u32) -> Option<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{shell_pid}/stat")).ok()?;
-    // Field 8 (tpgid) comes after the program name in parentheses
-    let after = &stat[stat.rfind(')')? + 2..];
-    let tpgid: i32 = after.split_whitespace().nth(5)?.parse().ok()?;
-    if tpgid <= 0 {
-        return None;
+    use crate::process;
+    match process::foreground_group(shell_pid) {
+        Some(group) if group != shell_pid => ssh_destination(&process::args(group)?),
+        // Without job control (e.g. Damast's wrapper) ssh runs as a direct child
+        _ => process::children(shell_pid).into_iter().find_map(|pid| ssh_destination(&process::args(pid)?)),
     }
-    if tpgid as u32 != shell_pid {
-        return ssh_destination(&cmdline(tpgid as u32)?);
-    }
-    // Without job control (e.g. Damast's wrapper) ssh runs as a direct child
-    let children = std::fs::read_to_string(format!("/proc/{shell_pid}/task/{shell_pid}/children")).ok()?;
-    children.split_whitespace().filter_map(|c| c.parse::<u32>().ok()).find_map(|pid| ssh_destination(&cmdline(pid)?))
-}
-
-fn cmdline(pid: u32) -> Option<Vec<String>> {
-    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-    Some(raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
 }
 
 /// Command Damast uses to open a connection: ssh in a small wrapper, so that

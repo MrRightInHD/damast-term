@@ -61,13 +61,11 @@ impl Search {
             match terminal.selected_block() {
                 Some(block) => Some(block),
                 None => {
-                    self.error = Some(
-                        tr!(
-                            "No command selected (click the left margin or Ctrl+Shift+↑)",
-                            "Kein Befehl markiert (Klick in den linken Rand oder Strg+Shift+↑)"
-                        )
-                        .into(),
-                    );
+                    let keys = crate::shortcuts::label(crate::shortcuts::Action::PrevBlock);
+                    self.error = Some(trf!(
+                        "No command selected (click the left margin or {keys})",
+                        "Kein Befehl markiert (Klick in den linken Rand oder {keys})"
+                    ));
                     self.current = None;
                     return;
                 }

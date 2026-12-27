@@ -44,6 +44,10 @@ fn with_alt(mods: Modifiers, mut bytes: Vec<u8>) -> Vec<u8> {
 /// Returns the bytes to send for a key press, or `None`
 /// if the key sends nothing to the terminal.
 pub fn encode(key: &Key, text: Option<&str>, mods: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
+    // macOS: Cmd combinations belong to the app, never to the shell
+    if cfg!(target_os = "macos") && mods.logo() {
+        return None;
+    }
     if let Key::Named(named) = key {
         let bytes = match named {
             Named::Enter => with_alt(mods, b"\r".to_vec()),
@@ -115,5 +119,10 @@ pub fn encode(key: &Key, text: Option<&str>, mods: Modifiers, mode: TermMode) ->
 
     // Normal text (incl. Shift, AltGr, umlauts ...)
     let text = text.filter(|t| !t.is_empty() && !t.chars().all(char::is_control))?;
+    // On macOS Option types characters (Option+L = @ on German keyboards): send the character
+    // as it is, without the ESC prefix that Alt adds elsewhere
+    if cfg!(target_os = "macos") {
+        return Some(text.as_bytes().to_vec());
+    }
     Some(with_alt(mods, text.as_bytes().to_vec()))
 }

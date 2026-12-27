@@ -43,6 +43,78 @@ pub enum Action {
 
 /// `key` is the key without modifiers (e.g. "t", not "T").
 pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
+    if cfg!(target_os = "macos") { lookup_mac(key, mods) } else { lookup_linux(key, mods) }
+}
+
+/// macOS: Cmd instead of Ctrl+Shift, like other Mac terminals. Ctrl stays free for the shell
+/// (Ctrl+C), Option for typing characters (@ { [ | on many keyboards), so neither is used here.
+fn lookup_mac(key: &Key, mods: Modifiers) -> Option<Action> {
+    let cmd = mods.logo();
+    let ctrl = mods.control();
+    let shift = mods.shift();
+    let alt = mods.alt();
+
+    match key {
+        Key::Character(c) => {
+            let c = c.to_lowercase();
+            if cmd && !ctrl && !alt {
+                if !shift && let Ok(n @ 1..=9) = c.parse::<usize>() {
+                    return Some(Action::GotoTab(n - 1));
+                }
+                return match (c.as_str(), shift) {
+                    ("t", false) => Some(Action::NewTab),
+                    ("w", false) => Some(Action::ClosePane),
+                    ("d", false) => Some(Action::SplitSideBySide),
+                    ("d", true) => Some(Action::SplitStacked),
+                    ("s", true) => Some(Action::ToggleSync),
+                    ("p", true) => Some(Action::Palette),
+                    ("f", false) => Some(Action::Search),
+                    // Cmd+H hides the app on macOS
+                    ("h", true) => Some(Action::SshManager),
+                    ("c", false) => Some(Action::Copy),
+                    ("v", false) => Some(Action::Paste),
+                    ("+" | "=", _) => Some(Action::ZoomIn),
+                    ("-", false) => Some(Action::ZoomOut),
+                    ("0", false) => Some(Action::ZoomReset),
+                    ("a", true) => Some(Action::Ai),
+                    _ => None,
+                };
+            }
+            if cmd && alt && !ctrl && !shift && c == "c" {
+                return Some(Action::CopyCommand);
+            }
+            None
+        }
+        Key::Named(named) => {
+            if cmd && shift && !ctrl && !alt {
+                match named {
+                    Named::ArrowUp => return Some(Action::PrevBlock),
+                    Named::ArrowDown => return Some(Action::NextBlock),
+                    _ => {}
+                }
+            }
+            if cmd && !shift && !ctrl && !alt && *named == Named::Enter {
+                return Some(Action::AiCommand);
+            }
+            if cmd && alt && !ctrl && !shift {
+                return match named {
+                    Named::ArrowLeft => Some(Action::FocusPane(Direction::Left)),
+                    Named::ArrowRight => Some(Action::FocusPane(Direction::Right)),
+                    Named::ArrowUp => Some(Action::FocusPane(Direction::Up)),
+                    Named::ArrowDown => Some(Action::FocusPane(Direction::Down)),
+                    _ => None,
+                };
+            }
+            if ctrl && !cmd && !alt && *named == Named::Tab {
+                return Some(if shift { Action::PrevTab } else { Action::NextTab });
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn lookup_linux(key: &Key, mods: Modifiers) -> Option<Action> {
     let ctrl = mods.control();
     let shift = mods.shift();
     let alt = mods.alt();
@@ -117,6 +189,9 @@ pub fn lookup(key: &Key, mods: Modifiers) -> Option<Action> {
 
 /// Shortcut for display (palette, help). Empty if there is none.
 pub fn label(action: Action) -> String {
+    if cfg!(target_os = "macos") {
+        return label_mac(action);
+    }
     let english = match action {
         Action::NewTab => "Ctrl+Shift+T",
         Action::ClosePane => "Ctrl+Shift+W",
@@ -146,5 +221,62 @@ pub fn label(action: Action) -> String {
         english.replace("Ctrl+", "Strg+").replace("PgDn", "Bild↓").replace("PgUp", "Bild↑").replace("Arrows", "Pfeile")
     } else {
         english.to_string()
+    }
+}
+
+/// macOS spelling with the usual symbols (⌃ Control, ⌥ Option, ⇧ Shift, ⌘ Command)
+fn label_mac(action: Action) -> String {
+    let label = match action {
+        Action::NewTab => "⌘T",
+        Action::ClosePane => "⌘W",
+        Action::NextTab => "⌃Tab",
+        Action::PrevTab => "⌃⇧Tab",
+        Action::GotoTab(_) => "⌘1…9",
+        Action::SplitSideBySide => "⌘D",
+        Action::SplitStacked => "⇧⌘D",
+        Action::FocusPane(_) => "⌥⌘←→↑↓",
+        Action::ToggleSync => "⇧⌘S",
+        Action::Palette => "⇧⌘P",
+        Action::ThemePicker => "",
+        Action::Search => "⌘F",
+        Action::SshManager => "⇧⌘H",
+        Action::Copy => "⌘C",
+        Action::CopyCommand => "⌥⌘C",
+        Action::PrevBlock => "⇧⌘↑",
+        Action::NextBlock => "⇧⌘↓",
+        Action::Paste => "⌘V",
+        Action::ZoomIn => "⌘+",
+        Action::ZoomOut => "⌘-",
+        Action::ZoomReset => "⌘0",
+        Action::Ai => "⇧⌘A",
+        Action::AiCommand => "⌘↩",
+    };
+    label.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_keys() {
+        let ctrl_shift = Modifiers::CTRL | Modifiers::SHIFT;
+        assert_eq!(lookup_linux(&Key::Character("t".into()), ctrl_shift), Some(Action::NewTab));
+        assert_eq!(lookup_linux(&Key::Character("t".into()), Modifiers::LOGO), None);
+    }
+
+    #[test]
+    fn mac_keys() {
+        let t = Key::Character("t".into());
+        assert_eq!(lookup_mac(&t, Modifiers::LOGO), Some(Action::NewTab));
+        assert_eq!(lookup_mac(&t, Modifiers::CTRL | Modifiers::SHIFT), None);
+        // Option+digit types characters on many keyboards ([ ] | { }), it must not switch tabs
+        assert_eq!(lookup_mac(&Key::Character("5".into()), Modifiers::ALT), None);
+        assert_eq!(lookup_mac(&Key::Character("5".into()), Modifiers::LOGO), Some(Action::GotoTab(4)));
+        assert_eq!(lookup_mac(&Key::Character("h".into()), Modifiers::LOGO), None);
+        assert_eq!(
+            lookup_mac(&Key::Character("d".into()), Modifiers::LOGO | Modifiers::SHIFT),
+            Some(Action::SplitStacked)
+        );
     }
 }

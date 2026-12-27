@@ -144,6 +144,15 @@ pub struct Context {
 }
 
 pub fn system_name() -> String {
+    if cfg!(target_os = "macos") {
+        let version = std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default();
+        return format!("macOS {version}").trim().to_string();
+    }
     std::fs::read_to_string("/etc/os-release")
         .ok()
         .and_then(|text| {
@@ -155,7 +164,7 @@ pub fn system_name() -> String {
 fn system_prompt(kind: Kind, ctx: &Context) -> String {
     // Instructions in English (models follow them best), answer in the UI language
     let place = if ctx.remote {
-        "The command ran via SSH on another Linux machine (system unknown).".to_string()
+        "The command ran via SSH on another machine (system unknown, usually Linux).".to_string()
     } else {
         format!("System: {}.", ctx.os)
     };
@@ -336,8 +345,20 @@ pub fn delete_key(provider: Provider) -> Result<(), String> {
     }
 }
 
+/// Name of the system keyring for messages
+pub fn keyring_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        tr!("the macOS Keychain", "dem macOS-Schlüsselbund")
+    } else {
+        "KWallet (Secret Service)"
+    }
+}
+
 fn keyring_error(err: keyring::Error) -> String {
     match err {
+        keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) if cfg!(target_os = "macos") => {
+            trf!("Keychain not reachable: {err}", "Schlüsselbund nicht erreichbar: {err}")
+        }
         keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) => trf!(
             "Keyring not reachable (KWallet / Secret Service is not running or locked): {err}",
             "Schlüsselbund nicht erreichbar (KWallet bzw. Secret Service läuft nicht oder ist gesperrt): {err}"

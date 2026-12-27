@@ -17,6 +17,7 @@ mod input;
 mod install;
 mod palette;
 mod picker;
+mod process;
 mod search;
 mod session;
 mod shell;
@@ -74,6 +75,7 @@ const SPLIT_WIDTH: f32 = widget::SPLIT_GAP;
 fn main() -> iced::Result {
     // Language first, so that every text (including --help) uses it
     i18n::set(&config::load().map(|c| c.language).unwrap_or_default());
+    i18n::ensure_lang();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |flag: &str| args.iter().any(|a| a == flag);
     // Show images: runs without a window
@@ -86,6 +88,10 @@ fn main() -> iced::Result {
     }
     if args.first().is_some_and(|a| a == "uninstall") {
         std::process::exit(install::uninstall());
+    }
+    // Release build on macOS: Damast.app into a folder (not in --help)
+    if args.first().is_some_and(|a| a == "make-app") {
+        std::process::exit(install::make_app(args.get(1).map(String::as_str).unwrap_or(".")));
     }
     if has("--version") || has("-V") {
         println!("Damast {}", env!("CARGO_PKG_VERSION"));
@@ -805,7 +811,11 @@ impl App {
             ));
         }
         for (index, tab) in self.tabs.iter().enumerate() {
-            let hint = if index < 9 { format!("Alt+{}", index + 1) } else { String::new() };
+            let hint = match index {
+                0..9 if cfg!(target_os = "macos") => format!("⌘{}", index + 1),
+                0..9 => format!("Alt+{}", index + 1),
+                _ => String::new(),
+            };
             entries.push(Entry::new(
                 format!("Tab: {}", self.tab_label(tab)),
                 hint,
@@ -813,34 +823,37 @@ impl App {
                 Command::Tab(index),
             ));
         }
-        if self.is_dropdown() {
+        // The drop-down needs KDE: on macOS it isn't offered (yet)
+        if cfg!(target_os = "linux") {
+            if self.is_dropdown() {
+                entries.push(Entry::new(
+                    tr!("Quit drop-down", "Drop-down beenden"),
+                    "",
+                    "dropdown quit exit quake beenden",
+                    Command::DropdownQuit,
+                ));
+            } else {
+                entries.push(Entry::new(
+                    tr!("Open drop-down", "Drop-down öffnen"),
+                    "",
+                    "dropdown quake yakuake guake öffnen",
+                    Command::DropdownOpen,
+                ));
+            }
             entries.push(Entry::new(
-                tr!("Quit drop-down", "Drop-down beenden"),
+                tr!("Set up drop-down in KDE (key, position)", "Drop-down in KDE einrichten (Taste, Position)"),
                 "",
-                "dropdown quit exit quake beenden",
-                Command::DropdownQuit,
+                "dropdown kde setup shortcut kwin quake einrichten",
+                Command::DropdownSetup,
             ));
-        } else {
+            let autostart = if dropdown::autostart_enabled() { tr!("on", "an") } else { tr!("off", "aus") };
             entries.push(Entry::new(
-                tr!("Open drop-down", "Drop-down öffnen"),
-                "",
-                "dropdown quake yakuake guake öffnen",
-                Command::DropdownOpen,
+                tr!("Start drop-down at login", "Drop-down beim Anmelden starten"),
+                autostart,
+                "dropdown autostart login boot anmelden",
+                Command::DropdownAutostart,
             ));
         }
-        entries.push(Entry::new(
-            tr!("Set up drop-down in KDE (key, position)", "Drop-down in KDE einrichten (Taste, Position)"),
-            "",
-            "dropdown kde setup shortcut kwin quake einrichten",
-            Command::DropdownSetup,
-        ));
-        let autostart = if dropdown::autostart_enabled() { tr!("on", "an") } else { tr!("off", "aus") };
-        entries.push(Entry::new(
-            tr!("Start drop-down at login", "Drop-down beim Anmelden starten"),
-            autostart,
-            "dropdown autostart login boot anmelden",
-            Command::DropdownAutostart,
-        ));
         for host in ssh::load_hosts() {
             let address = host.address();
             entries.push(Entry::new(format!("SSH: {}", host.alias), address, "ssh connect", Command::Ssh(host.alias)));
@@ -867,11 +880,7 @@ impl App {
             Command::Action(action) => self.handle_action(action),
             Command::RenameTab => self.update(Message::StartRename(self.active)),
             Command::OpenConfig => {
-                let _ = std::process::Command::new("xdg-open")
-                    .arg(config::path())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn();
+                open_with_system(config::path(), true);
                 Task::none()
             }
             Command::Prompt(style) => {
@@ -920,11 +929,7 @@ impl App {
             Command::AiDeleteKey => self.update(Message::AiDeleteKey),
             Command::EditHooks => {
                 hooks::ensure_exists();
-                let _ = std::process::Command::new("xdg-open")
-                    .arg(hooks::path())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn();
+                open_with_system(hooks::path(), true);
                 Task::none()
             }
             Command::DropdownSetup => {
@@ -1927,11 +1932,7 @@ impl App {
             }
             Message::CloseAbout => self.about = false,
             Message::OpenUrl(url) => {
-                let _ = std::process::Command::new("xdg-open")
-                    .arg(url)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn();
+                open_with_system(url, false);
             }
             Message::Escape => {
                 self.about = false;
@@ -2736,9 +2737,10 @@ fn ssh_keys(event: iced::Event, _status: event::Status, _window: window::Id) -> 
         keyboard::Key::Named(Named::ArrowDown) => Some(Message::SshMove(1)),
         keyboard::Key::Named(Named::PageUp) => Some(Message::SshMove(-8)),
         keyboard::Key::Named(Named::PageDown) => Some(Message::SshMove(8)),
-        keyboard::Key::Named(Named::Enter) => Some(Message::SshConnect { split: modifiers.control() }),
-        keyboard::Key::Character(c) if modifiers.control() && c.as_str() == "n" => Some(Message::SshNew),
-        keyboard::Key::Character(c) if modifiers.control() && c.as_str() == "e" => Some(Message::SshEdit),
+        // command() = Ctrl, on macOS Cmd
+        keyboard::Key::Named(Named::Enter) => Some(Message::SshConnect { split: modifiers.command() }),
+        keyboard::Key::Character(c) if modifiers.command() && c.as_str() == "n" => Some(Message::SshNew),
+        keyboard::Key::Character(c) if modifiers.command() && c.as_str() == "e" => Some(Message::SshEdit),
         _ => None,
     }
 }
@@ -2923,11 +2925,41 @@ fn initial_window_size() -> Size {
 
 /// Desktop notification via notify-send (KDE, GNOME ...), if available.
 fn send_notification(title: &str, body: &str, icon: &str) {
-    let _ = std::process::Command::new("notify-send")
-        .args(["--app-name=Damast", "--icon", icon, title, body])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let mut command = if cfg!(target_os = "macos") {
+        // Text goes in as arguments, not into the script, so quotes in it can't break anything
+        let mut command = std::process::Command::new("osascript");
+        command.args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display notification (item 2 of argv) with title (item 1 of argv)",
+            "-e",
+            "end run",
+            title,
+            body,
+        ]);
+        command
+    } else {
+        let mut command = std::process::Command::new("notify-send");
+        command.args(["--app-name=Damast", "--icon", icon, title, body]);
+        command
+    };
+    let _ = command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+}
+
+/// Opens a link or file with the system's default program (xdg-open, on macOS open).
+/// Text files open in the text editor on macOS.
+fn open_with_system(target: impl AsRef<std::ffi::OsStr>, text_file: bool) {
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = std::process::Command::new("open");
+        if text_file {
+            command.arg("-t");
+        }
+        command
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    let _ = command.arg(target).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
 }
 
 // --- AI ------------------------------------------------------------------------------------
@@ -3039,15 +3071,15 @@ impl App {
             self.ai_message(
                 id,
                 tr!("AI", "KI"),
-                aiview::State::Error(
-                    tr!(
+                aiview::State::Error({
+                    let keys = shortcuts::label(Action::AiCommand);
+                    trf!(
                         "Nothing to send: select text, select a command (click the left margin) \
-                         or type “# description” and press Ctrl+Enter.",
+                         or type “# description” and press {keys}.",
                         "Nichts zum Senden: Text markieren, einen Befehl auswählen (Klick in den linken Rand) \
-                         oder „# Beschreibung“ tippen und Strg+Enter."
+                         oder „# Beschreibung“ tippen und {keys}."
                     )
-                    .to_string(),
-                ),
+                }),
             );
             return Task::none();
         };
@@ -3167,9 +3199,10 @@ impl App {
                     Ok(()) if bar.prompt.is_some() => return self.ai_send(),
                     Ok(()) => {
                         bar.state = aiview::State::Info(trf!(
-                            "Key for {} saved in KWallet.",
-                            "Schlüssel für {} in KWallet gespeichert.",
-                            bar.settings.provider.label()
+                            "Key for {} saved in {}.",
+                            "Schlüssel für {} in {} gespeichert.",
+                            bar.settings.provider.label(),
+                            ai::keyring_name()
                         ))
                     }
                     Err(err) => bar.state = aiview::State::Error(err),
@@ -3248,9 +3281,10 @@ impl App {
                 if let Some(bar) = self.ai.as_mut() {
                     bar.state = match result {
                         Ok(()) => aiview::State::Info(trf!(
-                            "Key for {} deleted from KWallet.",
-                            "Schlüssel für {} aus KWallet gelöscht.",
-                            bar.settings.provider.label()
+                            "Key for {} deleted from {}.",
+                            "Schlüssel für {} aus {} gelöscht.",
+                            bar.settings.provider.label(),
+                            ai::keyring_name()
                         )),
                         Err(err) => aiview::State::Error(err),
                     };

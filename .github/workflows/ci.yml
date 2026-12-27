@@ -1,4 +1,4 @@
-# Checks every push and pull request: formatting, lints, tests and a build
+# Checks every push and pull request on Linux and macOS: formatting, lints, tests and a build
 name: CI
 
 on:
@@ -14,7 +14,16 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+          - name: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
 

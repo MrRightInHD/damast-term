@@ -13,7 +13,7 @@ fi
 autoload -Uz add-zsh-hook
 
 typeset -g _damast_ran=0 _damast_status=0 _damast_names="" _damast_path="" _damast_ps1_ours=""
-typeset -g _damast_orig_ps1=""
+typeset -g _damast_orig_ps1="" _damast_orig_rps1=""
 
 _damast_b64() {
   if (( $+commands[base64] )); then
@@ -45,10 +45,16 @@ _damast_precmd() {
     printf '\e]6973;path;%s\a' "$PATH"
   fi
 
-  # At the first prompt append the second hook at the end (after hooks from .zshrc)
+  # At the first prompt append the second hook at the end (after hooks from .zshrc).
+  # zsh only runs it from the next prompt on, so the first prompt is redrawn once the
+  # line editor starts (otherwise it would show without marks and in the theme's style)
   if (( ! ${precmd_functions[(I)_damast_prompt]} )); then
     _damast_orig_ps1=$PS1
     add-zsh-hook precmd _damast_prompt
+    if autoload -Uz add-zle-hook-widget 2>/dev/null; then
+      zle -N _damast_first_prompt
+      add-zle-hook-widget line-init _damast_first_prompt
+    fi
   fi
   return $ec
 }
@@ -122,6 +128,13 @@ _damast_build_prompt() {
   print -v PS1 -- "$s"
 }
 
+# One time only: the first prompt with Damast's marks and style
+_damast_first_prompt() {
+  add-zle-hook-widget -d line-init _damast_first_prompt
+  _damast_prompt
+  zle reset-prompt
+}
+
 # Runs last before every prompt: apply the style and mark the prompt
 _damast_prompt() {
   local style=none
@@ -129,12 +142,17 @@ _damast_prompt() {
   style=${style//[[:space:]]/}
   case $style in
     damast|minimal|arrow|classic|twoline)
+      # A right prompt from a theme (oh-my-zsh etc.) would mix with Damast's style and take
+      # the place of Damast's "✓ 0 ms" badge: keep it aside while a Damast style is active
+      [[ -n $RPROMPT ]] && _damast_orig_rps1=$RPROMPT
+      RPROMPT=""
       _damast_build_prompt $style
       _damast_ps1_ours=1
       ;;
     *)
       if [[ -n $_damast_ps1_ours ]]; then
         PS1=$_damast_orig_ps1
+        [[ -z $RPROMPT ]] && RPROMPT=$_damast_orig_rps1
         _damast_ps1_ours=""
       fi
       ;;

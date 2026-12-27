@@ -1,5 +1,6 @@
-# Builds the Linux download and creates the GitHub release when a version tag is pushed:
-#   git tag v0.14.0 && git push --tags
+# Builds the downloads for Linux and macOS and creates the GitHub release when a version tag
+# is pushed:   git tag v0.15.0 && git push --tags
+# The release is only created when both builds succeed (all or nothing).
 name: Release
 
 on:
@@ -31,22 +32,63 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Version matches the tag
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+        run: scripts/check-version.sh
 
       - name: Build
         run: cargo build --locked --release
 
       - name: Package
-        run: scripts/package.sh "$VERSION"
+        run: scripts/package.sh "$(scripts/check-version.sh)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  macos:
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "10.15"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin, aarch64-apple-darwin
+
+      - name: Version matches the tag
+        run: scripts/check-version.sh
+
+      # One app for Intel and Apple Silicon Macs
+      - name: Build
+        run: |
+          cargo build --locked --release --target x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+
+      - name: Package
+        run: scripts/package-macos.sh "$(scripts/check-version.sh)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+
+  release:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
 
       - name: Release notes
-        run: scripts/release-notes.sh "$VERSION" > release-notes.md
+        run: |
+          version=$(scripts/check-version.sh)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          scripts/release-notes.sh "$version" > release-notes.md
 
       - uses: softprops/action-gh-release@v2
         with:

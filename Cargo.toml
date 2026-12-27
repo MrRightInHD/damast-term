@@ -1,6 +1,6 @@
 [package]
 name = "damast-term"
-version = "0.14.1"
+version = "0.15.0"
 edition = "2024"
 description = "A terminal that combines the best of many terminals in one"
 authors = ["MrRightInHD"]
@@ -22,13 +22,20 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 flate2 = "1"
 regex = "1"
 ureq = "3"
-keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
 toml = "1.2.3"
 toml_edit = "0.25.21"
 dirs = "7.0.0"
 polling = "3"
 
-# Abhängigkeiten auch im Testmodus optimiert bauen, damit "cargo run" flüssig läuft
+# AI keys in the system keyring: Secret Service (KWallet, GNOME Keyring) on Linux,
+# the Keychain on macOS
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["async-secret-service", "tokio", "crypto-rust"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["apple-native"] }
+
+# Optimize dependencies in dev builds too, so that "cargo run" feels smooth
 [profile.dev.package."*"]
 opt-level = 2
 
@@ -37,8 +44,8 @@ lto = "thin"
 codegen-units = 4
 strip = true
 
-# Bevorzugt ein Bildformat mit 8 Bit Alpha (siehe patches/README.md)
+# Prefers a surface format with 8-bit alpha (see patches/README.md)
 [patch.crates-io]
 iced_wgpu = { path = "patches/iced_wgpu" }
-# Behält den Grafikteil, wenn das Drop-down ausgeblendet wird (siehe patches/README.md)
+# Keeps the graphics surface when the drop-down is hidden (see patches/README.md)
 iced_winit = { path = "patches/iced_winit" }

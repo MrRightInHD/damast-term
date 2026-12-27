@@ -66,11 +66,17 @@ fn refresh_menus() {
 pub fn install() -> i32 {
     if std::env::var("CONTAINER_ID").is_ok_and(|c| !c.is_empty()) {
         eprintln!(
-            "Hinweis: Du bist in einer Distrobox. Damast wird für die Box installiert und\n\
-             startet dort auch die Shells. Für Bazzite selbst: außerhalb der Box ausführen."
+            "{}",
+            tr!(
+                "Note: you are inside a Distrobox. Damast gets installed for the box and starts\n\
+                 its shells there. For the host system run this outside the box.",
+                "Hinweis: Du bist in einer Distrobox. Damast wird für die Box installiert und\n\
+                 startet dort auch die Shells. Für das Hauptsystem: außerhalb der Box ausführen."
+            )
         );
     }
-    match run_install() {
+    let result = if cfg!(target_os = "macos") { mac::install() } else { run_install() };
+    match result {
         Ok(lines) => {
             for line in lines {
                 println!("{line}");
@@ -141,7 +147,26 @@ fn run_install() -> Result<Vec<String>, String> {
     Ok(done)
 }
 
+/// `damast make-app DIR`: builds Damast.app from this program into DIR (for the macOS release)
+pub fn make_app(dir: &str) -> i32 {
+    let result =
+        std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| mac::write_app(Path::new(dir), &exe));
+    match result {
+        Ok(app) => {
+            println!("{}", app.display());
+            0
+        }
+        Err(err) => {
+            eprintln!("damast make-app: {err}");
+            1
+        }
+    }
+}
+
 pub fn uninstall() -> i32 {
+    if cfg!(target_os = "macos") {
+        return mac::uninstall();
+    }
     let mut paths = vec![bin_path(), desktop_path()];
     paths.extend(icon_paths().into_iter().map(|(p, _)| p));
     for path in paths {
@@ -158,4 +183,161 @@ pub fn uninstall() -> i32 {
         tr!("Your settings in ~/.config/damast are kept.", "Deine Einstellungen in ~/.config/damast bleiben erhalten.")
     );
     0
+}
+
+/// macOS: Damast.app in ~/Applications (with icon), plus `damast` in ~/.local/bin for the
+/// command line. Compiled everywhere so that the Linux build checks it too.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod mac {
+    use super::{ICONS, bin_path, home, write};
+    use std::path::PathBuf;
+
+    fn app_dir() -> PathBuf {
+        home().join("Applications/Damast.app")
+    }
+
+    fn app_binary() -> PathBuf {
+        app_dir().join("Contents/MacOS/damast")
+    }
+
+    /// .icns made from the PNG icons (the format allows PNG data inside)
+    fn icns() -> Vec<u8> {
+        // Type codes: ic07 128, ic08 256, ic09 512, ic12 32@2x, ic13 128@2x, ic14 256@2x
+        let entries: [(&[u8; 4], u32); 6] =
+            [(b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic12", 64), (b"ic13", 256), (b"ic14", 512)];
+        let mut body = Vec::new();
+        for (code, size) in entries {
+            if let Some((_, png)) = ICONS.iter().find(|(s, _)| *s == size) {
+                body.extend_from_slice(code);
+                body.extend_from_slice(&((png.len() + 8) as u32).to_be_bytes());
+                body.extend_from_slice(png);
+            }
+        }
+        let mut file = b"icns".to_vec();
+        file.extend_from_slice(&((body.len() + 8) as u32).to_be_bytes());
+        file.extend_from_slice(&body);
+        file
+    }
+
+    fn info_plist() -> String {
+        let version = env!("CARGO_PKG_VERSION");
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Damast</string>
+  <key>CFBundleDisplayName</key><string>Damast</string>
+  <key>CFBundleIdentifier</key><string>io.github.mrrightinhd.damast</string>
+  <key>CFBundleExecutable</key><string>damast</string>
+  <key>CFBundleIconFile</key><string>damast.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>LSMinimumSystemVersion</key><string>10.15</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+"#
+        )
+    }
+
+    /// Writes Damast.app (program, Info.plist, icon) into `parent`. Used by `damast install`
+    /// and by the release build (`damast make-app DIR`).
+    pub fn write_app(parent: &std::path::Path, exe: &std::path::Path) -> Result<PathBuf, String> {
+        let app = parent.join("Damast.app");
+        let target = app.join("Contents/MacOS/damast");
+        let same = std::fs::canonicalize(exe).ok() == std::fs::canonicalize(&target).ok();
+        if !same {
+            std::fs::create_dir_all(target.parent().unwrap_or(&app)).map_err(|e| e.to_string())?;
+            let tmp = target.with_extension("new");
+            std::fs::copy(exe, &tmp).map_err(|e| trf!("Copy program: {e}", "Programm kopieren: {e}"))?;
+            std::fs::rename(&tmp, &target).map_err(|e| trf!("Copy program: {e}", "Programm kopieren: {e}"))?;
+        }
+        write(&app.join("Contents/Info.plist"), info_plist().as_bytes())?;
+        write(&app.join("Contents/Resources/damast.icns"), &icns())?;
+        Ok(app)
+    }
+
+    pub fn install() -> Result<Vec<String>, String> {
+        let mut done = Vec::new();
+        // 1. Program into the app (unless it already runs from there)
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let app = write_app(&home().join("Applications"), &exe)?;
+        let target = app_binary();
+        done.push(trf!("✓ App:        {}", "✓ App:        {}", app.display()));
+
+        // 2. `damast` for the command line (damast show, damast --help)
+        let link = bin_path();
+        if let Some(parent) = link.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).map_err(|e| format!("{}: {e}", link.display()))?;
+        done.push(trf!("✓ Command:    {}", "✓ Befehl:     {}", link.display()));
+
+        // 3. Ad-hoc signature (macOS tool, no Apple account needed): apps on Apple Silicon
+        // must be signed, and the copied program no longer matches the app it came from
+        let _ = std::process::Command::new("codesign")
+            .args(["--force", "--deep", "--sign", "-", &app.display().to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+
+        // 4. Let Finder and Spotlight notice the app and its icon
+        let _ = std::process::Command::new(
+            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+        )
+        .args(["-f", &app.display().to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+        let _ = std::process::Command::new("touch").arg(&app).status();
+
+        done.push(
+            tr!(
+                "Damast is now in ~/Applications: start it from there, from Spotlight or Launchpad.",
+                "Damast liegt jetzt in ~/Applications (Programme im Benutzerordner): Start von dort, über Spotlight oder Launchpad."
+            )
+            .into(),
+        );
+        Ok(done)
+    }
+
+    pub fn uninstall() -> i32 {
+        let link = bin_path();
+        if std::fs::symlink_metadata(&link).is_ok() {
+            match std::fs::remove_file(&link) {
+                Ok(()) => println!("{}", trf!("✓ removed: {}", "✓ entfernt: {}", link.display())),
+                Err(err) => eprintln!("✗ {}: {err}", link.display()),
+            }
+        }
+        let app = app_dir();
+        if app.exists() {
+            match std::fs::remove_dir_all(&app) {
+                Ok(()) => println!("{}", trf!("✓ removed: {}", "✓ entfernt: {}", app.display())),
+                Err(err) => eprintln!("✗ {}: {err}", app.display()),
+            }
+        }
+        println!(
+            "{}",
+            tr!(
+                "Your settings in ~/.config/damast are kept.",
+                "Deine Einstellungen in ~/.config/damast bleiben erhalten."
+            )
+        );
+        0
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn icns_header() {
+            let data = super::icns();
+            assert_eq!(&data[..4], b"icns");
+            assert_eq!(u32::from_be_bytes([data[4], data[5], data[6], data[7]]) as usize, data.len());
+            assert_eq!(&data[8..12], b"ic07");
+        }
+    }
 }

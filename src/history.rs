@@ -52,7 +52,13 @@ impl History {
             }
         }
         // fish: "- cmd: command"
-        let fish_file = dirs::data_dir().unwrap_or_default().join("fish/fish_history");
+        // fish keeps its history in ~/.local/share on macOS too
+        let data = if cfg!(target_os = "macos") {
+            dirs::home_dir().map(|h| h.join(".local/share")).unwrap_or_default()
+        } else {
+            dirs::data_dir().unwrap_or_default()
+        };
+        let fish_file = data.join("fish/fish_history");
         if let Ok(text) = std::fs::read_to_string(fish_file) {
             for line in text.lines() {
                 if let Some(command) = line.strip_prefix("- cmd: ") {

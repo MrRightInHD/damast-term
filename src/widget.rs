@@ -412,7 +412,8 @@ impl TerminalView<'_> {
             return;
         }
 
-        if state.modifiers.control() {
+        // Ctrl+wheel zooms (Cmd+wheel on macOS)
+        if state.modifiers.command() {
             shell.publish(Message::Action(if lines > 0 { Action::ZoomIn } else { Action::ZoomOut }));
             return;
         }

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/MrRightInHD/damast-term/actions/workflows/ci.yml/badge.svg)](https://github.com/MrRightInHD/damast-term/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/MrRightInHD/damast-term)](https://github.com/MrRightInHD/damast-term/releases/latest)
-![Platform](https://img.shields.io/badge/platform-Linux-informational)
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS-informational)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 A terminal that combines the best of many terminals in one.
@@ -15,12 +15,15 @@ an SSH manager, and a Guake-style drop-down – in one fast, native application.
 Written in Rust, built on [`alacritty_terminal`](https://crates.io/crates/alacritty_terminal)
 for terminal emulation and [`iced`](https://iced.rs) for the GPU-accelerated user interface.
 
-> **Public beta (v0.14).** Used daily on Bazzite (KDE Plasma, Wayland). Linux x86_64 only for now.
-> Found a bug? Command palette (Ctrl+Shift+P) → "Report a bug", or [open an issue](https://github.com/MrRightInHD/damast-term/issues/new/choose).
+> **Public beta (v0.15).** Linux (x86_64) and macOS (Intel and Apple Silicon). Used daily on Bazzite
+> (KDE Plasma, Wayland), tested on macOS 26. A few things are Linux-only, see [Platform differences](#platform-differences).
+> Found a bug? Command palette (Ctrl+Shift+P, on macOS ⇧⌘P) → "Report a bug", or [open an issue](https://github.com/MrRightInHD/damast-term/issues/new/choose).
 
 ![Damast: command blocks, splits, suggestions](docs/screenshots/main.png)
 
 ## Installing
+
+### Linux
 
 Download the latest release and install it for your user (`~/.local`, no root needed):
 
@@ -46,9 +49,28 @@ To make Damast the terminal KDE opens (desktop menu "Open terminal", Dolphin's "
 here"): System Settings → Default Applications → Terminal emulator → Damast. Already running
 programs like Plasma and Dolphin pick it up after a restart or a new login.
 
+### macOS
+
+macOS 10.15 or newer, Intel and Apple Silicon. In the Terminal app:
+
+```bash
+curl -LO https://github.com/MrRightInHD/damast-term/releases/latest/download/damast-macos.zip
+unzip -q damast-macos.zip
+Damast.app/Contents/MacOS/damast install
+```
+
+This puts `Damast.app` into `~/Applications` (start it from there, Spotlight or Launchpad) and links
+`damast` into `~/.local/bin` for the command line (`damast show`, `damast --help`). Settings live in
+`~/.config/damast/config.toml` like on Linux (⇧⌘P → "Open settings").
+
+The app is not signed by Apple (that needs a paid developer account). Downloaded with `curl` as
+above, macOS doesn't complain. Downloaded with a browser, macOS blocks the first start: open
+System Settings → Privacy & Security and click "Open Anyway", or run
+`xattr -dr com.apple.quarantine ~/Applications/Damast.app` once.
+
 ### Update
 
-Close Damast, then run the same four commands again. Your settings stay.
+Close Damast, then run the same commands again. Your settings stay.
 The installed version is shown in the command palette → "About Damast".
 
 ### Uninstall
@@ -57,7 +79,8 @@ The installed version is shown in the command palette → "About Damast".
 damast uninstall
 ```
 
-Removes the program, icon and start menu entry. Your settings in `~/.config/damast` stay.
+Removes the program, icon and start menu entry (macOS: `Damast.app` and the `damast` link).
+Your settings in `~/.config/damast` stay.
 
 ### Build from source
 
@@ -90,6 +113,8 @@ distrobox enter rust-dev
 sudo dnf install gcc git
 ```
 
+macOS: install the Xcode command line tools (`xcode-select --install`), nothing else.
+
 Then install Rust (all systems, see [rustup.rs](https://rustup.rs)), build and install:
 
 ```bash
@@ -104,7 +129,7 @@ cargo build --release
 ### Optional
 
 - Local AI help: see [AI assistance](#ai-assistance) for setting up Ollama.
-- Drop-down terminal on KDE: see [Drop-down mode](#drop-down-mode).
+- Drop-down terminal on KDE (Linux): see [Drop-down mode](#drop-down-mode).
 
 ## Features
 
@@ -172,33 +197,56 @@ cargo build --release
 
 ## Keyboard shortcuts
 
+On macOS Damast uses ⌘ like other Mac terminals. Ctrl stays free for the shell (Ctrl+C), and
+Option types characters (@ { [ | on many keyboards) instead of sending Alt sequences.
+
+| Action | Linux | macOS |
+|---|---|---|
+| New tab | Ctrl+Shift+T | ⌘T |
+| Close pane (last pane closes the tab) | Ctrl+Shift+W | ⌘W |
+| Previous / next tab | Ctrl+PageUp / Ctrl+PageDown | ⌃⇧Tab / ⌃Tab |
+| Go to tab 1–9 | Alt+1 … Alt+9 | ⌘1 … ⌘9 |
+| Split side by side | Ctrl+Shift+D | ⌘D |
+| Split stacked | Ctrl+Shift+E | ⇧⌘D |
+| Move between panes | Alt+Arrow keys | ⌥⌘+Arrow keys |
+| Sync input to all panes of the tab | Ctrl+Shift+S | ⇧⌘S |
+| Command palette (themes via "Choose theme") | Ctrl+Shift+P | ⇧⌘P |
+| Search (Enter = up, Shift+Enter = down, Esc closes) | Ctrl+Shift+F | ⌘F |
+| SSH manager | Ctrl+Shift+H | ⇧⌘H |
+| … in the SSH manager: side by side / new host / edit | Ctrl+Enter / Ctrl+N / Ctrl+E | ⌘↩ / ⌘N / ⌘E |
+| Copy / paste (copies a selected block's output if no text is selected) | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
+| Copy the selected block's command | Ctrl+Shift+Alt+C | ⌥⌘C |
+| Select previous / next command | Ctrl+Shift+Up / Down | ⇧⌘↑ / ⇧⌘↓ |
+| Bigger / smaller / default font size | Ctrl+Shift+Plus / Minus / 0 | ⌘+ / ⌘- / ⌘0 |
+| Zoom with the mouse wheel | Ctrl+wheel | ⌘+wheel |
+| AI: explain the selection, the selected or the last command | Ctrl+Shift+A | ⇧⌘A |
+| AI: `# description` → suggest a command (not run) | Ctrl+Enter | ⌘↩ |
+| Paste | Shift+Insert, middle click (selection) | – |
+
+The same on both systems:
+
 | Shortcut | Action |
 |---|---|
-| Ctrl+Shift+T | New tab |
-| Ctrl+Shift+W | Close pane (last pane closes the tab) |
-| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab |
-| Alt+1 … Alt+9 | Go to tab 1–9 |
-| Ctrl+Shift+D | Split side by side |
-| Ctrl+Shift+E | Split stacked |
-| Alt+Arrow keys | Move between panes |
-| Ctrl+Shift+S | Sync input to all panes of the tab |
-| Ctrl+Shift+P | Command palette (themes via "Choose theme") |
-| Ctrl+Shift+F | Search (Enter = up, Shift+Enter = down, Esc closes) |
-| Ctrl+Shift+H | SSH manager (Enter = new tab, Ctrl+Enter = side by side, Ctrl+N = new host, Ctrl+E = edit) |
-| Ctrl+Shift+C / Ctrl+Shift+V | Copy / paste (copies a selected block's output if no text is selected) |
-| Ctrl+Shift+Alt+C | Copy the selected block's command |
-| Ctrl+Shift+Up / Ctrl+Shift+Down | Select previous / next command |
 | Click in the left margin | Select a command block |
 | Right arrow / End | Accept the suggestion |
-| Alt+Right / Ctrl+Right | Accept the next word of the suggestion (without a suggestion: normal function) |
-| Shift+Insert | Paste |
-| Middle click | Paste selection |
+| Alt+Right / Ctrl+Right (macOS: ⌥→) | Accept the next word of the suggestion (without a suggestion: normal function) |
 | Shift+PageUp / Shift+PageDown | Scroll one page |
 | Shift+Home / Shift+End | Scroll to top / bottom |
-| Ctrl+Shift+Plus / Minus / 0 | Bigger / smaller / default font size |
 | Shift + mouse | Select text even if an app uses the mouse |
-| Ctrl+Shift+A | AI: explain the selection, the selected or the last command (press again to close) |
-| `# description` + Ctrl+Enter | AI: suggest a command (Enter puts it into the prompt, it is not run) |
+
+## Platform differences
+
+Damast is one program for both systems. Where something is missing on macOS, the menu entry is
+simply not there:
+
+| Feature | macOS |
+|---|---|
+| Drop-down terminal | Not yet. On Linux KDE provides the global key and the window placement; on macOS Damast would need its own global hotkey |
+| "Open terminal here" | Not yet from Finder (works with `damast --workdir DIR`) |
+| Default terminal of the desktop | A KDE setting, macOS has no such choice |
+| AI keys | In the macOS Keychain instead of KWallet / Secret Service |
+| Local AI with Ollama | Works; on Intel Macs only on the processor, so answers take longer |
+| App signed by Apple | No (no paid developer account): first start needs one confirmation, see [Installing](#macos) |
 
 ## Configuration
 
@@ -287,9 +335,9 @@ Not supported yet: Kitty animation frames and Unicode placeholders (used by some
 
 | What | How |
 |---|---|
-| Explain a failed command | Click `✗ … · explain` next to it, or Ctrl+Shift+A |
-| Explain / summarize text | Select it, then Ctrl+Shift+A (without a selection: selected or last command) |
-| Command from a description | Type `# show the biggest folders here`, then Ctrl+Enter |
+| Explain a failed command | Click `✗ … · explain` next to it, or Ctrl+Shift+A (macOS: ⇧⌘A) |
+| Explain / summarize text | Select it, then Ctrl+Shift+A / ⇧⌘A (without a selection: selected or last command) |
+| Command from a description | Type `# show the biggest folders here`, then Ctrl+Enter (macOS: ⌘↩) |
 
 Settings in `config.toml`:
 
@@ -329,17 +377,24 @@ WantedBy=default.target
 Then `systemctl --user daemon-reload && systemctl --user start ollama` and
 `podman exec -it ollama ollama pull qwen2.5-coder:7b`.
 
+Ollama on macOS: install the app from [ollama.com](https://ollama.com) (or `brew install ollama`), then
+`ollama pull qwen2.5-coder:3b` and set `ai_model = "qwen2.5-coder:3b"`. Apple Silicon uses the GPU;
+on Intel Macs Ollama runs on the processor, where the smaller model answers noticeably faster.
+
 Privacy rules:
 
 - Only what you pick is sent (selection, one command block, or your description) – never the whole
   scrollback, never automatically.
 - Passwords, tokens, private keys, `user:pass@` in URLs and similar are replaced with `[SECRET]` first.
 - The AI cannot execute anything. A suggested command only lands in your prompt; you press Enter.
-- API keys are stored in KWallet / Secret Service (asked for on first use, or via the palette:
+- API keys are stored in the system keyring – KWallet / Secret Service on Linux, the Keychain on
+  macOS (asked for on first use, or via the palette:
   "AI: set API key"). `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` take precedence if set.
   Ollama needs no key. Note: a Claude or ChatGPT chat subscription does not include API access.
 
 ## Drop-down mode
+
+Linux with KDE Plasma only (see [Platform differences](#platform-differences)).
 
 `damast --toggle` shows or hides the drop-down terminal and starts it if needed.
 It is a separate instance with its own tabs and its own saved session.
@@ -372,8 +427,10 @@ cargo test           # run the tests
 DAMAST_DEBUG=1 cargo run   # with diagnostic output on stderr
 ```
 
-Releases: push a tag like `v0.14.0` and GitHub Actions builds the download and the release page
-(`.github/workflows/release.yml`). The version in `Cargo.toml` must match the tag.
+Every push is checked on Linux and macOS (`.github/workflows/ci.yml`). Releases: push a tag like
+`v0.15.0` and GitHub Actions builds the Linux download and the macOS app and creates the release page
+(`.github/workflows/release.yml`), only when both builds succeed. The version in `Cargo.toml` must
+match the tag.
 
 For screenshots, `scripts/screenshot-demo.sh` starts Damast in a clean demo environment
 (`~/damast-demo`: demo SSH hosts, a demo project, no personal data).
@@ -398,13 +455,14 @@ chmod 600 ~/.ssh/key
 
 ## Roadmap
 
-- [x] **v0.14** – Public beta for Linux (you are here)
-- [ ] **v0.15** – macOS
+- [x] **v0.14** – Public beta for Linux
+- [x] **v0.15** – macOS (you are here)
 - [ ] **Later** – Windows
 
 Ideas for later (no promises):
 - Choose the monitor for the drop-down terminal
 - SVG images in `damast show`
+- macOS: drop-down terminal with a global hotkey, "Open terminal here" from Finder
 
 Missing something? [Open a feature request](https://github.com/MrRightInHD/damast-term/issues/new?template=feature_request.yml).
 Release history: [CHANGELOG.md](CHANGELOG.md).

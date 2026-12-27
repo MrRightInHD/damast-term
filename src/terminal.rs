@@ -355,28 +355,14 @@ impl Terminal {
     /// What runs in the foreground instead of the shell (None while the shell waits),
     /// e.g. "htop" or "ssh pve-01".
     pub fn running_program(&self) -> Option<String> {
-        let pid = self.child_pid;
-        // The foreground process group of the terminal, if not the shell itself
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let fields: Vec<&str> = stat[stat.rfind(')')? + 1..].split_whitespace().collect();
-        let foreground: u32 = fields.get(5).and_then(|f| f.parse().ok()).unwrap_or(0);
-        let process = if foreground != 0 && foreground != pid {
-            foreground
-        } else {
-            // No job control (e.g. the ssh wrapper "sh -c"): any child process counts
-            let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
-            children.split_whitespace().next()?.parse().ok()?
-        };
-        let cmdline = std::fs::read(format!("/proc/{process}/cmdline")).unwrap_or_default();
-        let args: Vec<String> = cmdline
-            .split(|b| *b == 0)
-            .filter(|a| !a.is_empty())
-            .map(|a| String::from_utf8_lossy(a).into_owned())
-            .collect();
+        let process = crate::process::foreground_process(self.child_pid)?;
+        let args = crate::process::args(process).unwrap_or_default();
         let program = args
             .first()
             .and_then(|a| std::path::Path::new(a).file_name())
             .map(|n| n.to_string_lossy().into_owned())
+            // No arguments readable (macOS, processes of root like sudo): at least the name
+            .or_else(|| crate::process::name(process))
             .unwrap_or_else(|| "?".to_string());
         Some(match crate::ssh::ssh_destination(&args) {
             Some(host) => format!("ssh {host}"),
@@ -392,8 +378,7 @@ impl Terminal {
     /// The kernel reports the real path; where /home is a link (Fedora Atomic,
     /// Bazzite: /var/home) it is written below $HOME again, as the shell shows it.
     pub fn current_dir(&self) -> Option<std::path::PathBuf> {
-        let dir = std::fs::read_link(format!("/proc/{}/cwd", self.child_pid)).ok()?;
-        Some(below_home(dir))
+        crate::process::shell_dir(self.child_pid)
     }
 
     pub fn size(&self) -> GridSize {

@@ -8,6 +8,32 @@ Versioning: MAJOR.FEATURE.FIX (new feature = middle number, bug fix = last numbe
   ext-background-effect-v1, iced/winit only know the older org_kde_kwin_blur.
   Will be added once the libraries support it.
 
+## 0.15.0
+
+macOS support (tested on an Intel MacBook, macOS 26):
+
+- Builds and runs on macOS. `damast install` creates `Damast.app` in `~/Applications` (with icon)
+  and links `damast` into `~/.local/bin` for the command line
+- Mac shortcuts with ⌘ instead of Ctrl+Shift (⌘T, ⌘W, ⌘D, ⇧⌘D, ⌘C, ⌘V, ⌘F, ⇧⌘P, ⌘1…9,
+  ⌃Tab, ⌥⌘arrows, ⌘↩). Ctrl stays for the shell, Option types characters (@ { [ | on
+  German keyboards) instead of sending Alt sequences
+- Starts the shell as a login shell (zsh by default), so PATH from /etc/zprofile and Homebrew
+  is there; sets LANG from the macOS region when started from Finder
+- AI keys in the macOS Keychain, notifications via Notification Center, links and files open
+  with `open`
+- Settings in `~/.config/damast` like on Linux
+- The drop-down terminal needs KDE and is not offered on macOS for now
+- zsh (all systems): the first prompt already has Damast's marks and style (before, it only
+  started with the second prompt). While a Damast prompt style is active, a theme's right
+  prompt (oh-my-zsh etc.) is kept aside, so it doesn't mix in and the "✓ 0 ms" badge has room
+- macOS download on the release page: `damast-macos.zip` with one `Damast.app` for Intel and
+  Apple Silicon. Every push is now checked on Linux and macOS; a release is only published when
+  both builds succeed
+- Close warning shows the program name even for programs of root, e.g. `sudo` (before: "?")
+- README: install for macOS, shortcuts for both systems, platform differences
+- Linux: process information (folder, running programs, ssh detection) moved into one module,
+  behavior unchanged
+
 ## 0.14.1
 
 - "Open terminal here" (Dolphin, Shift+F4) and other launchers that start Damast in a folder:

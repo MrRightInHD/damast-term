@@ -102,17 +102,16 @@ pub fn view<'a>(ui: &'a Theme) -> Element<'a, Message> {
 /// Bug report form on GitHub with version, system, desktop and shell filled in.
 /// Only these four go into the link; nothing is sent until the user submits the form.
 pub fn bug_report_url(shell: &str) -> String {
-    let system = std::fs::read_to_string("/etc/os-release")
-        .ok()
-        .and_then(|text| {
-            text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string())
-        })
-        .unwrap_or_default();
-    let desktop = match (std::env::var("XDG_CURRENT_DESKTOP"), std::env::var("XDG_SESSION_TYPE")) {
-        (Ok(d), Ok(s)) => format!("{d} ({s})"),
-        (Ok(d), Err(_)) => d,
-        (Err(_), Ok(s)) => s,
-        _ => String::new(),
+    let system = crate::ai::system_name();
+    let desktop = if cfg!(target_os = "macos") {
+        "macOS".to_string()
+    } else {
+        match (std::env::var("XDG_CURRENT_DESKTOP"), std::env::var("XDG_SESSION_TYPE")) {
+            (Ok(d), Ok(s)) => format!("{d} ({s})"),
+            (Ok(d), Err(_)) => d,
+            (Err(_), Ok(s)) => s,
+            _ => String::new(),
+        }
     };
     let shell = if shell.is_empty() {
         std::env::var("SHELL").ok().and_then(|s| s.rsplit('/').next().map(str::to_string)).unwrap_or_default()

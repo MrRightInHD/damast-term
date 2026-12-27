@@ -278,10 +278,13 @@ pub fn view<'a>(bar: &'a Bar, ui: &'a Theme, max_height: f32) -> Element<'a, Mes
                 .align_y(Alignment::Center),
             );
             content = content.push(
-                text(trf!(
-                    "Stored encrypted in KWallet (Secret Service), never in a file.{env} Esc = cancel",
-                    "Wird verschlüsselt in KWallet (Secret Service) abgelegt, nie in einer Datei.{env} Esc = abbrechen"
-                ))
+                text({
+                    let store = crate::ai::keyring_name();
+                    trf!(
+                        "Stored encrypted in {store}, never in a file.{env} Esc = cancel",
+                        "Wird verschlüsselt in {store} abgelegt, nie in einer Datei.{env} Esc = abbrechen"
+                    )
+                })
                 .font(FONT)
                 .size(11)
                 .color(muted),

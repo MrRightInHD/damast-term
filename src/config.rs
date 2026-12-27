@@ -209,7 +209,7 @@ image_memory_mb = 256
 # Type "# description" and press Ctrl+Enter: turns it into a command (nothing is run).
 # Click "✗ … · explain" next to a failed command: explain the error.
 # Provider: "ollama" (local, free), "claude", "openai" or "off"
-# API keys (Claude, OpenAI) are not stored here but in KWallet (Damast asks for them).
+# API keys (Claude, OpenAI) are not stored here but in the system keyring (KWallet, macOS Keychain).
 ai_provider = "ollama"
 # Model, empty = provider default
 ai_model = ""
@@ -320,7 +320,7 @@ image_memory_mb = 256
 # "# Beschreibung" tippen und Strg+Enter: daraus wird ein Befehl (ausgeführt wird nichts).
 # Klick auf "✗ … · erklären" an einem fehlgeschlagenen Befehl: Fehler erklären.
 # Anbieter: "ollama" (lokal, kostenlos), "claude", "openai" oder "off" (aus)
-# API-Schlüssel (Claude, OpenAI) liegen nicht hier, sondern in KWallet (Damast fragt danach).
+# API-Schlüssel (Claude, OpenAI) liegen nicht hier, sondern im Schlüsselbund (KWallet, macOS-Schlüsselbund).
 ai_provider = "ollama"
 # Modell, leer = Standard des Anbieters
 ai_model = ""
@@ -334,8 +334,11 @@ ai_preview = "first"
 ai_max_lines = 200
 "##;
 
+/// ~/.config/damast, on macOS too (instead of ~/Library/Application Support), like most terminals
 pub fn dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("damast")
+    let config =
+        if cfg!(target_os = "macos") { dirs::home_dir().map(|home| home.join(".config")) } else { dirs::config_dir() };
+    config.unwrap_or_else(|| PathBuf::from(".")).join("damast")
 }
 
 pub fn path() -> PathBuf {

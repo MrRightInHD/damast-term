@@ -105,12 +105,19 @@ impl Launch {
     }
 }
 
+/// macOS would put these under "~/Library/Application Support" (with a space that shell
+/// scripts trip over), so Damast uses the same ~/.local folders as on Linux there.
+fn xdg_home(linux: Option<PathBuf>, fallback: &str) -> PathBuf {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
+    if cfg!(target_os = "macos") { home.join(fallback) } else { linux.unwrap_or_else(|| home.join(fallback)) }
+}
+
 fn integration_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from("/tmp")).join("damast").join("shell")
+    xdg_home(dirs::data_dir(), ".local/share").join("damast").join("shell")
 }
 
 pub fn state_dir() -> PathBuf {
-    dirs::state_dir().or_else(dirs::data_dir).unwrap_or_else(|| PathBuf::from("/tmp")).join("damast")
+    xdg_home(dirs::state_dir().or_else(dirs::data_dir), ".local/state").join("damast")
 }
 
 /// Writes the integration scripts (on every start, so that updates arrive).
@@ -159,7 +166,7 @@ pub fn launch(configured: &str, integration: bool) -> Launch {
     let args: Vec<String> = parts.collect();
     let program = program
         .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
-        .unwrap_or_else(|| "/bin/bash".to_string());
+        .unwrap_or_else(|| if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" }.to_string());
 
     let mut env = HashMap::new();
     env.insert("DAMAST_STATE".to_string(), state_dir().display().to_string());
@@ -173,7 +180,11 @@ pub fn launch(configured: &str, integration: bool) -> Launch {
         return Launch { shell: Some(tty::Shell::new(program, args)), env };
     }
 
+    // macOS terminals start login shells: only then /etc/zprofile sets up PATH (Homebrew etc.),
+    // because apps started from Finder get a minimal environment
+    let login = if cfg!(target_os = "macos") { vec!["-l".to_string()] } else { Vec::new() };
     let args = match kind_of(&program) {
+        // bash ignores --rcfile as a login shell, so it stays a normal shell (with our rc file)
         ShellKind::Bash => vec!["--rcfile".to_string(), dir.join("bash/damast.bash").display().to_string()],
         ShellKind::Zsh => {
             if let Ok(original) = std::env::var("ZDOTDIR") {
@@ -181,14 +192,14 @@ pub fn launch(configured: &str, integration: bool) -> Launch {
             }
             env.insert("ZDOTDIR".to_string(), dir.join("zsh").display().to_string());
             env.insert("DAMAST_ZSH".to_string(), dir.join("zsh/damast.zsh").display().to_string());
-            Vec::new()
+            login
         }
         ShellKind::Fish => {
             let existing = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
             env.insert("XDG_DATA_DIRS".to_string(), format!("{}:{existing}", dir.display()));
-            Vec::new()
+            login
         }
-        ShellKind::Other => Vec::new(),
+        ShellKind::Other => login,
     };
     Launch { shell: Some(tty::Shell::new(program, args)), env }
 }
